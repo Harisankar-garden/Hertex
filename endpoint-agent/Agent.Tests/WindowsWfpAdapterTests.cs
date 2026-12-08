@@ -143,25 +143,39 @@ public sealed class WindowsWfpAdapterTests
 
         var plan = WfpFilterPlanner.Build(policy, resolver);
 
-        // control-plane permit, policy permit, default deny v4, default deny v6.
-        Assert.Equal(4, plan.Filters.Count);
+        // Control-plane, loopback v4, loopback v6, policy, deny v4, deny v6.
+        Assert.Equal(6, plan.Filters.Count);
 
-        var control = plan.Filters[0];
-        var allowed = plan.Filters[1];
-        var denyV4 = plan.Filters[2];
-        var denyV6 = plan.Filters[3];
+        var control = plan.Filters.Single(
+            f => f.Name.Contains("control-plane", StringComparison.Ordinal));
+        var allowed = plan.Filters.Single(
+            f => f.Name.Contains("- policy -", StringComparison.Ordinal));
+        var loopbackV4 = plan.Filters.Single(
+            f => f.Name.Contains("loopback", StringComparison.Ordinal)
+                 && f.Layer == WfpLayer.AleAuthConnectV4);
+        var loopbackV6 = plan.Filters.Single(
+            f => f.Name.Contains("loopback", StringComparison.Ordinal)
+                 && f.Layer == WfpLayer.AleAuthConnectV6);
+        var denyV4 = plan.Filters.Single(
+            f => f.Layer == WfpLayer.AleAuthConnectV4 && f.Action == WfpFilterAction.Block);
+        var denyV6 = plan.Filters.Single(
+            f => f.Layer == WfpLayer.AleAuthConnectV6 && f.Action == WfpFilterAction.Block);
 
         Assert.Equal(WfpFilterAction.Permit, control.Action);
         Assert.Equal(WfpFilterAction.Permit, allowed.Action);
+        Assert.Equal(WfpFilterAction.Permit, loopbackV4.Action);
+        Assert.Equal(WfpFilterAction.Permit, loopbackV6.Action);
         Assert.Equal(WfpFilterAction.Block, denyV4.Action);
         Assert.Equal(WfpFilterAction.Block, denyV6.Action);
 
         // WFP evaluates filters from the highest weight to the lowest and the
         // first terminating action wins, so the permits must be strictly above
-        // the deny. Control-plane permits outrank policy permits; the two
-        // default-deny filters are in different layers and share a tier.
+        // the deny. Control-plane and loopback permits outrank policy permits;
+        // the two default-deny filters share a tier.
         Assert.True(control.Weight > allowed.Weight);
         Assert.True(allowed.Weight > denyV4.Weight);
+        Assert.Equal(control.Weight, loopbackV4.Weight);
+        Assert.Equal(control.Weight, loopbackV6.Weight);
         Assert.Equal(denyV4.Weight, denyV6.Weight);
         Assert.Equal(WfpFilterPlanner.ControlPlaneWeight, control.Weight);
         Assert.Equal(WfpFilterPlanner.PolicyWeight, allowed.Weight);
@@ -171,6 +185,38 @@ public sealed class WindowsWfpAdapterTests
         Assert.InRange(control.Weight, 1, 255);
         Assert.InRange(allowed.Weight, 1, 255);
         Assert.InRange(denyV4.Weight, 1, 255);
+        Assert.InRange(loopbackV4.Weight, 1, 255);
+    }
+
+    [Fact]
+    public void Planner_AlwaysAllowsLoopbackAtTheControlPlaneTier()
+    {
+        var resolver = ResolverFor(("cp.example.com", "10.0.0.1"));
+        var policy = MakePolicy();
+
+        var plan = WfpFilterPlanner.Build(policy, resolver);
+
+        var loopbackV4 = plan.Filters.Single(
+            f => f.Layer == WfpLayer.AleAuthConnectV4
+                 && f.Name.Contains("loopback", StringComparison.Ordinal));
+        var loopbackV6 = plan.Filters.Single(
+            f => f.Layer == WfpLayer.AleAuthConnectV6
+                 && f.Name.Contains("loopback", StringComparison.Ordinal));
+
+        Assert.Equal(WfpFilterAction.Permit, loopbackV4.Action);
+        Assert.Equal(WfpFilterAction.Permit, loopbackV6.Action);
+        Assert.Equal(WfpFilterPlanner.ControlPlaneWeight, loopbackV4.Weight);
+        Assert.Equal(WfpFilterPlanner.ControlPlaneWeight, loopbackV6.Weight);
+
+        var v4Address = Assert.Single(loopbackV4.Conditions);
+        Assert.Equal(WfpConditionKind.RemoteAddressV4, v4Address.Kind);
+        Assert.Equal("127.0.0.0", v4Address.Address);
+        Assert.Equal(8, v4Address.PrefixLength);
+
+        var v6Address = Assert.Single(loopbackV6.Conditions);
+        Assert.Equal(WfpConditionKind.RemoteAddressV6, v6Address.Kind);
+        Assert.Equal("::1", v6Address.Address);
+        Assert.Equal(128, v6Address.PrefixLength);
     }
 
     [Fact]
@@ -223,7 +269,8 @@ public sealed class WindowsWfpAdapterTests
 
         var plan = WfpFilterPlanner.Build(policy, resolver);
 
-        var allowed = plan.Filters[1];
+        var allowed = plan.Filters.Single(
+            f => f.Name.Contains("- policy -", StringComparison.Ordinal));
         Assert.Contains(allowed.Conditions, c => c.Kind == WfpConditionKind.RemotePort && c.Port == 443);
         Assert.Contains(allowed.Conditions, c => c.Kind == WfpConditionKind.Protocol && c.Protocol == 6);
     }
@@ -236,7 +283,8 @@ public sealed class WindowsWfpAdapterTests
 
         var plan = WfpFilterPlanner.Build(policy, resolver);
 
-        var allowed = plan.Filters[1];
+        var allowed = plan.Filters.Single(
+            f => f.Name.Contains("- policy -", StringComparison.Ordinal));
         Assert.DoesNotContain(allowed.Conditions, c => c.Kind == WfpConditionKind.Protocol);
         Assert.Contains(allowed.Conditions, c => c.Kind == WfpConditionKind.RemotePort && c.Port == 443);
     }
@@ -336,7 +384,7 @@ public sealed class WindowsWfpAdapterTests
         Assert.True(engine.SubLayerPresent);
         Assert.Equal(WindowsWfpAdapter.SubLayerKey, engine.SubLayerKey);
         Assert.Equal(WfpFilterPlanner.SubLayerWeight, engine.SubLayerWeight);
-        Assert.Equal(4, engine.Filters.Count);
+        Assert.Equal(6, engine.Filters.Count);
     }
 
     [Fact]
@@ -353,7 +401,7 @@ public sealed class WindowsWfpAdapterTests
         adapter.Apply(MakePolicy(new NetworkRule("github.com", 443, "tcp")));
 
         Assert.Contains(WindowsWfpAdapter.SubLayerKey, engine.RemovedSubLayers);
-        Assert.Equal(4, engine.Filters.Count);
+        Assert.Equal(6, engine.Filters.Count);
         Assert.Equal(1, engine.CommitCount);
     }
 

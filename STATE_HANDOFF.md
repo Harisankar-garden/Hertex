@@ -1313,6 +1313,7 @@ plus the process environment would expose every organisation's DEK. The
 
 ## Security hardening pass (2026-12-08)
 
+- **Loopback is always permitted at the control-plane tier.** `127.0.0.0/8` and `::1/128` get permit filters at weight 15, so local IPC and health probes never depend on a policy rule.
 - **WFP ordering corrected.** Microsoft's [filter arbitration](https://learn.microsoft.com/en-us/windows/win32/fwp/filter-arbitration) evaluates filters (and sub-layers) from the **highest** weight to the lowest. The previous code said "ascending" and put the default deny at `65000`, so on a real endpoint the deny would have matched before every permit and locked the agent off the control plane. The tiers are now `ControlPlane 15 > Policy 10 > Deny 1`, written as `FWP_UINT8` (the planner works in 1-255; WFP treats weight 0 as "auto"). Tests updated to assert descending order.
 - **`FWPM_SUBLAYER0.Flags` is `UINT32`, not `UINT16`.** The native `Marshal.SizeOf`/`OffsetOf` tests still pin the x64 layout.
 - **Helper processes cannot deadlock or hang.** `ProcessRunner` drains stdout/stderr concurrently (`ReadToEndAsync`), waits with a 2-minute deadline, and kills the process tree on expiry. Covered by tests for large-output deadlock, timeout, argument quoting and environment passing.

@@ -233,6 +233,31 @@ public static class WfpFilterPlanner
             filters.AddRange(built);
         }
 
+        // 1b. Loopback is always permitted at the same tier as the control
+        //     plane. Local IPC, the agent's health probes and any broker that
+        //     talks over 127.0.0.1/::1 must never depend on a policy rule.
+        filters.AddRange(BuildHostFilters(
+            resolver,
+            "127.0.0.0/8",
+            port: null,
+            protocol: null,
+            WfpFilterAction.Permit,
+            ControlPlaneWeight,
+            "loopback",
+            "Always allow IPv4 loopback traffic.",
+            unresolved));
+
+        filters.AddRange(BuildHostFilters(
+            resolver,
+            "::1/128",
+            port: null,
+            protocol: null,
+            WfpFilterAction.Permit,
+            ControlPlaneWeight,
+            "loopback",
+            "Always allow IPv6 loopback traffic.",
+            unresolved));
+
         // 2. The policy's own allow rules.
         foreach (var rule in policy.NetworkRules)
         {
