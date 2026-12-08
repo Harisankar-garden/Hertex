@@ -1,0 +1,20 @@
+version: v2
+
+# Generated stubs are checked in so downstream modules compile without the
+# toolchain. Run scripts/gen-contracts.sh to refresh them.
+plugins:
+  # Go message + gRPC stubs stay flat at contracts/proto/go with package
+  # `device` (go_package = "contracts.proto;device"). Do not introduce nested
+  # output directories.
+  - local: protoc-gen-go
+    out: contracts/proto/go
+    opt:
+      - paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: contracts/proto/go
+    opt:
+      - paths=source_relative
+  # protoc's built-in C# generator emits Device.cs (namespace Device) into the
+  # linked folder used by endpoint-agent/Contracts.
+  - protoc_builtin: csharp
+    out: contracts/proto/csharp

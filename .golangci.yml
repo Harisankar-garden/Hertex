@@ -1,0 +1,39 @@
+# Conservative golangci-lint configuration for the control plane.
+#
+# Only high-signal correctness linters are enabled so that the CI gate stays
+# green on the existing code base without reformatting or refactoring it.
+# Formatting (gofmt) is intentionally not a gate yet; adding `gofmt` later is a
+# one-line change once the tree is swept.
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  disable-all: true
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - unused
+
+linters-settings:
+  errcheck:
+    check-type-assertions: false
+    check-blank: false
+
+issues:
+  # Report every finding; do not truncate the output in CI.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  exclude-rules:
+    # Existing integration test intentionally uses a bare deferred rollback.
+    # Rewriting control-plane tests is outside the scope of the CI chunk.
+    - path: internal/db/integration_test\.go$
+      text: "Error return value of `tx.Rollback` is not checked"
+      linters:
+        - errcheck
+    # Helper field kept in the test fixture for upcoming enrollment cases.
+    - path: internal/enrollment/enrollment_test\.go$
+      text: "field `lastFn` is unused"
+      linters:
+        - unused

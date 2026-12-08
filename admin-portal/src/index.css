@@ -1,0 +1,211 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-zinc-50 text-zinc-900 antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    /* Horizontal overflow is never useful; vertical scrolling stays available
+       for the full-page screens (login, error pages) that sit outside the
+       shell. The shell itself owns its own scroll container. */
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  /* The enterprise dark canvas: #09090B page, #111113 panels, #18181B inputs. */
+  .dark body {
+    @apply bg-[#09090B] text-[#FAFAFA];
+  }
+
+  /* Visible focus ring for keyboard users on every interactive element. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-500 ring-offset-2 ring-offset-zinc-50;
+  }
+
+  .dark :focus-visible {
+    @apply ring-offset-[#09090B];
+  }
+
+  /* Respect users who ask the OS to reduce motion. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* The application shell fills the visible viewport. The second declaration
+     wins on browsers that support dynamic viewport units, so mobile browser
+     chrome can never clip the bottom of the scroll container. */
+  .app-shell {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-control px-3.5 py-2 text-sm
+           font-medium transition-all duration-150 whitespace-nowrap
+           disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply btn bg-brand-500 text-white
+           hover:bg-brand-600 active:scale-[0.98];
+  }
+
+  .btn-secondary {
+    @apply btn border border-zinc-200 bg-white text-zinc-700
+           hover:bg-zinc-100 hover:text-zinc-900 active:scale-[0.98]
+           dark:border-white/[0.08] dark:bg-[#18181B] dark:text-zinc-200
+           dark:hover:bg-white/[0.06] dark:hover:text-white;
+  }
+
+  .btn-ghost {
+    @apply btn text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900
+           dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white;
+  }
+
+  .btn-danger {
+    @apply btn bg-danger-500 text-white
+           hover:bg-danger-600 active:scale-[0.98];
+  }
+
+  .btn-success {
+    @apply btn bg-success-500 text-white
+           hover:bg-success-600 active:scale-[0.98];
+  }
+
+  .btn-sm {
+    @apply px-2.5 py-1.5 text-xs;
+  }
+
+  .card {
+    @apply rounded-card border border-zinc-200 bg-white shadow-card
+           dark:border-white/[0.08] dark:bg-[#111113];
+  }
+
+  /* A nested surface used inside cards (tables, side panels, list rows). */
+  .subpanel {
+    @apply rounded-control border border-zinc-200 bg-zinc-50
+           dark:border-white/[0.08] dark:bg-[#18181B];
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5
+           text-[11px] font-medium ring-1 ring-inset;
+  }
+
+  .badge-success {
+    @apply badge bg-success-50 text-success-700 ring-success-500/20
+           dark:bg-success-500/15 dark:text-emerald-300 dark:ring-success-500/25;
+  }
+
+  .badge-warning {
+    @apply badge bg-warning-50 text-warning-700 ring-warning-500/20
+           dark:bg-warning-500/15 dark:text-amber-300 dark:ring-warning-500/25;
+  }
+
+  .badge-danger {
+    @apply badge bg-danger-50 text-danger-700 ring-danger-500/20
+           dark:bg-danger-500/15 dark:text-rose-300 dark:ring-danger-500/25;
+  }
+
+  .badge-info {
+    @apply badge bg-brand-50 text-brand-700 ring-brand-500/20
+           dark:bg-brand-500/15 dark:text-blue-300 dark:ring-brand-500/25;
+  }
+
+  .badge-neutral {
+    @apply badge bg-zinc-100 text-zinc-600 ring-zinc-300/60
+           dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/10;
+  }
+
+  .input {
+    @apply w-full rounded-control border border-zinc-200 bg-white px-3 py-2 text-sm
+           text-zinc-900 shadow-sm transition-colors
+           placeholder:text-zinc-400
+           focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25
+           disabled:cursor-not-allowed disabled:bg-zinc-50
+           dark:border-white/[0.08] dark:bg-[#18181B] dark:text-zinc-100
+           dark:placeholder:text-zinc-500 dark:disabled:bg-white/[0.03];
+  }
+
+  .table-head {
+    @apply px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500
+           dark:text-zinc-500;
+  }
+
+  .table-cell {
+    @apply px-4 py-3.5 text-sm text-zinc-700 dark:text-zinc-300;
+  }
+
+  /* Horizontal top-navigation tab with the active bottom indicator. */
+  .top-tab {
+    @apply relative inline-flex h-14 items-center gap-2 border-b-2 border-transparent px-1
+           text-sm font-medium text-zinc-500 transition-colors
+           hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white;
+  }
+
+  .top-tab-active {
+    @apply border-brand-500 text-zinc-900 dark:text-white;
+  }
+
+  /* Filter pills used by the device, policy, USB and audit toolbars. */
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs
+           font-medium transition-colors whitespace-nowrap;
+  }
+
+  .pill-active {
+    @apply border-brand-500/40 bg-brand-50 text-brand-700
+           dark:border-brand-500/30 dark:bg-brand-500/15 dark:text-blue-200;
+  }
+
+  .pill-idle {
+    @apply border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50
+           dark:border-white/[0.08] dark:bg-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.06];
+  }
+}
+
+@layer utilities {
+  .skeleton {
+    @apply relative overflow-hidden bg-zinc-200 dark:bg-white/[0.06];
+  }
+
+  .skeleton::after {
+    @apply absolute inset-0 -translate-x-full animate-[shimmer_1.6s_infinite]
+           bg-gradient-to-r from-transparent via-white/50 to-transparent;
+    content: '';
+  }
+
+  .dark .skeleton::after {
+    @apply via-white/5;
+  }
+
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(161 161 170 / 0.35) transparent;
+  }
+
+  .dark .scrollbar-thin {
+    scrollbar-color: rgb(255 255 255 / 0.12) transparent;
+  }
+}

@@ -1,0 +1,114 @@
+syntax = "proto3";
+
+package device;
+
+option go_package = "contracts.proto;device";
+
+message EnrollmentRequest {
+  string jti = 1;
+  string org_id = 2;
+  bytes csr = 3;
+  bytes ak_public_key = 4;
+  bytes ek_certificate = 5;
+}
+
+message EnrollmentResponse {
+  bytes device_certificate = 1;
+  string enrollment_token = 2;
+  uint64 version_epoch = 3;
+}
+
+// Renewal reuses the existing device mTLS identity and TPM key; no enrollment
+// token is required. The CSR public key must match the authenticated cert.
+message RenewCertificateRequest {
+  bytes csr = 1;
+}
+
+message RenewCertificateResponse {
+  bytes device_certificate = 1;
+  uint64 version_epoch = 2;
+}
+
+message PolicyBundle {
+  string policy_id = 1;
+  uint64 version_epoch = 2;
+  bytes payload = 3;
+  bytes ed25519_signature = 4;
+}
+
+message PolicyRequest {
+  string policy_id = 1;
+  uint64 version_epoch = 2;
+}
+
+message PolicyStreamRequest {
+  string device_id = 1;
+  uint64 last_version_epoch = 2;
+}
+
+message AuditEvent {
+  string event_id = 1;
+  string org_id = 2;
+  string device_id = 3;
+  uint64 timestamp_unix = 4;
+  string event_type = 5;
+  bytes payload_hash = 6;
+  // Optional JSON object with operator-facing context (severity, summary,
+  // target, serial_number). Stored verbatim in the audit record's metadata
+  // column; the payload itself never leaves the endpoint.
+  bytes metadata_json = 7;
+}
+
+message AuditAck {
+  string event_id = 1;
+  bool accepted = 2;
+  string error_message = 3;
+}
+
+message AuditLogEntry {
+  string event_id = 1;
+  string org_id = 2;
+  string device_id = 3;
+  uint64 timestamp_unix = 4;
+  string event_type = 5;
+  bytes payload_hash = 6;
+}
+
+// UpdateRequest asks the control plane for the currently published agent
+// release. The control plane authenticates the device and ignores
+// device_id/current_version for authorization; current_version is advisory.
+message UpdateRequest {
+  string device_id = 1;
+  string current_version = 2;
+}
+
+// UpdateManifest describes one published agent release.
+//
+// `payload` is the exact canonical signed JSON document
+//   {org_id, version, download_url, sha256, size_bytes, released_at_unix,
+//    mandatory, notes}
+// and `ed25519_signature` is the signature over those bytes. Agents MUST verify
+// the signature and read the authoritative values from `payload`; the outer
+// fields are a convenience copy and must not be trusted on their own.
+message UpdateManifest {
+  string version = 1;
+  string download_url = 2;
+  string sha256 = 3;
+  uint64 size_bytes = 4;
+  uint64 released_at_unix = 5;
+  bool mandatory = 6;
+  string notes = 7;
+  bytes ed25519_signature = 8;
+  string signing_key_id = 9;
+  bytes payload = 10;
+}
+
+service DeviceService {
+  rpc Enroll(EnrollmentRequest) returns (EnrollmentResponse);
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+  rpc GetPolicy(PolicyRequest) returns (PolicyBundle);
+  rpc StreamPolicies(PolicyStreamRequest) returns (stream PolicyBundle);
+  rpc SubmitAudit(AuditEvent) returns (AuditAck);
+  rpc StreamAudit(stream AuditEvent) returns (AuditAck);
+  rpc GetUpdateManifest(UpdateRequest) returns (UpdateManifest);
+}

@@ -1,0 +1,1180 @@
+openapi: 3.0.0
+info:
+  title: Admin API
+  version: 1.0.0
+  license:
+    name: Proprietary
+    # Internal terms page; point this at the published license URL when one exists.
+    url: https://endpoint-security.internal/license
+servers:
+  - url: https://admin.endpoint-security.internal/v1/admin
+security:
+  - bearerAuth: []
+paths:
+  /session:
+    get:
+      summary: Return the caller's identity and effective permissions
+      operationId: getSession
+      responses:
+        '200':
+          description: Session details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role does not permit this operation
+  /stats:
+    get:
+      summary: Aggregate dashboard figures for the organisation
+      operationId: getStats
+      responses:
+        '200':
+          description: Dashboard statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Stats'
+        '401':
+          description: Missing or invalid gateway assertion
+  /policies:
+    get:
+      summary: List policy versions for the organisation
+      operationId: listPolicies
+      responses:
+        '200':
+          description: Policies ordered by identifier then descending version
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PolicySummary'
+        '401':
+          description: Missing or invalid gateway assertion
+    post:
+      summary: Create a new policy
+      operationId: createPolicy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Policy'
+      responses:
+        '201':
+          description: Policy created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+        '400':
+          description: Bad request
+  /policies/{policy_id}:
+    get:
+      summary: Get a policy by ID
+      operationId: getPolicy
+      parameters:
+        - name: policy_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version_epoch
+          in: query
+          required: false
+          description: Version to return; defaults to the newest version
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Policy found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySummary'
+        '404':
+          description: Policy not found
+  /devices:
+    get:
+      summary: List enrolled devices for the organisation
+      operationId: listDevices
+      responses:
+        '200':
+          description: Devices ordered by most recent enrollment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Device'
+        '401':
+          description: Missing or invalid gateway assertion
+  /devices/{device_id}/report:
+    get:
+      summary: Read the plain-language report for one endpoint
+      operationId: getDeviceReport
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Live report including protection state and blocked attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceReport'
+        '401':
+          description: Missing or invalid gateway assertion
+        '404':
+          description: Unknown device
+  /devices/{device_id}/policy:
+    put:
+      summary: Update the exemption flag and per-device domain overrides
+      operationId: updateDevicePolicy
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevicePolicyUpdate'
+      responses:
+        '200':
+          description: The stored per-device policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevicePolicy'
+        '400':
+          description: Invalid domain override
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage devices
+        '404':
+          description: Unknown device
+  /devices/{device_id}/renew-token:
+    post:
+      summary: Issue a recovery enrollment token for an existing device
+      description: >
+        Healthy agents renew through the mTLS RenewCertificate RPC. This
+        endpoint covers recovery when the device certificate has already
+        expired or been lost; the returned token re-enrolls the same device
+        identity and expires after 15 minutes.
+      operationId: issueDeviceRenewalToken
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: A single-use recovery token and installer command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentToken'
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage devices
+        '404':
+          description: Unknown device
+        '503':
+          description: Token issuance is not configured
+  /policy-rules:
+    get:
+      summary: Read the editable policy rules for one scope
+      operationId: getPolicyRules
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          description: >-
+            Policy scope: "global" for the organisation default or a device
+            group id. A group scope without its own document inherits the
+            global one.
+          schema:
+            type: string
+            default: global
+      responses:
+        '200':
+          description: The current rule document
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyRules'
+        '401':
+          description: Missing or invalid gateway assertion
+    put:
+      summary: Replace the editable policy rules of one scope
+      operationId: updatePolicyRules
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          description: >-
+            Policy scope — 'global' or a device group id.
+          schema:
+            type: string
+            default: global
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyRulesUpdate'
+      responses:
+        '200':
+          description: The stored rule document with its new revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyRules'
+        '400':
+          description: The document failed validation
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not change policies
+  /domain-catalog:
+    get:
+      summary: Search the built-in service catalogue for related domains
+      operationId: searchDomainCatalog
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Free-text search, for example "whatsapp".
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: false
+          description: Policy scope the catalogue is resolved against.
+          schema:
+            type: string
+            default: global
+      responses:
+        '200':
+          description: Matching services with every related domain resolved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [services]
+                properties:
+                  services:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DomainCatalogService'
+                  total:
+                    type: integer
+                  scope:
+                    type: string
+                  inherited:
+                    type: boolean
+                  default_domain_action:
+                    type: string
+                    enum: [block, allow]
+        '401':
+          description: Missing or invalid gateway assertion
+  /violations:
+    get:
+      summary: List recent blocked attempts
+      operationId: listViolations
+      parameters:
+        - name: device_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+      responses:
+        '200':
+          description: Blocked attempts newest first with their totals
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [violations, counts]
+                properties:
+                  violations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Violation'
+                  counts:
+                    $ref: '#/components/schemas/ViolationCounts'
+        '401':
+          description: Missing or invalid gateway assertion
+  /groups:
+    get:
+      summary: List the hierarchical device groups for the organisation
+      operationId: listGroups
+      responses:
+        '200':
+          description: Groups ordered so a parent precedes its children
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups]
+                properties:
+                  groups:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceGroup'
+        '401':
+          description: Missing or invalid gateway assertion
+    post:
+      summary: Create a device group
+      operationId: createGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, name]
+              properties:
+                id:
+                  type: string
+                  description: Lower-case identifier; it doubles as a policy scope.
+                name:
+                  type: string
+                parent_id:
+                  type: string
+      responses:
+        '201':
+          description: The created group
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceGroup'
+        '400':
+          description: Invalid identifier or unknown parent
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage groups
+        '409':
+          description: A group with that identifier already exists
+  /usb-devices:
+    get:
+      summary: List removable-storage serials and their decision counts
+      operationId: listUSBDevices
+      responses:
+        '200':
+          description: USB registry with per-status totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/USBDeviceList'
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not view devices
+    post:
+      summary: Pre-register a removable-storage serial for approval
+      operationId: registerUSBDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/USBRegistration'
+      responses:
+        '201':
+          description: The registered removable-storage serial
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/USBDevice'
+        '400':
+          description: Invalid serial number, access mode or scope
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage devices
+        '409':
+          description: The serial number is already registered in the organisation
+  /usb-devices/{id}/approve:
+    post:
+      summary: Approve a removable-storage serial
+      operationId: approveUSBDevice
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/USBApproval'
+      responses:
+        '200':
+          description: The approved removable-storage serial
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/USBDevice'
+        '400':
+          description: Invalid access mode or scope
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage devices
+        '404':
+          description: Unknown removable-storage serial
+  /usb-devices/{id}/block:
+    post:
+      summary: Block a removable-storage serial
+      operationId: blockUSBDevice
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The blocked removable-storage serial
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/USBDevice'
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage devices
+        '404':
+          description: Unknown removable-storage serial
+  /usb-devices/{id}/revoke:
+    post:
+      summary: Revoke an approval and return the serial to pending
+      operationId: revokeUSBDevice
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The revoked removable-storage serial
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/USBDevice'
+        '400':
+          description: The serial does not have an approval to revoke
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage devices
+        '404':
+          description: Unknown removable-storage serial
+  /peripheral-rules:
+    get:
+      summary: List the organisation's peripheral-class rules
+      operationId: listPeripheralRules
+      responses:
+        '200':
+          description: The stored rules, or the built-in defaults for a new organisation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeripheralRules'
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not view devices
+    put:
+      summary: Replace the organisation's peripheral-class rules
+      operationId: updatePeripheralRules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PeripheralRulesUpdate'
+      responses:
+        '200':
+          description: The stored peripheral-class rules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeripheralRules'
+        '400':
+          description: A rule is invalid or its identifier is duplicated
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not manage devices
+  /audit:
+    get:
+      summary: Read the immutable audit trail
+      description: >-
+        The trail is append-only: every mutation attempt is refused with 403
+        before the request is authenticated.
+      operationId: listAuditEvents
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 200
+      responses:
+        '200':
+          description: Audit events newest first with their anchor
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+                  anchor:
+                    $ref: '#/components/schemas/AuditAnchor'
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: The audit trail is append-only
+  /tokens:
+    post:
+      summary: Issue a single-use enrollment token
+      operationId: issueEnrollmentToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jti]
+              properties:
+                jti:
+                  type: string
+                device_hint:
+                  type: string
+                ttl_seconds:
+                  type: integer
+                  default: 900
+      responses:
+        '201':
+          description: The issued token with a ready-to-run enrollment command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentToken'
+        '400':
+          description: Malformed request
+        '401':
+          description: Missing or invalid gateway assertion
+        '403':
+          description: Role may not issue tokens
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: OIDC-issued JWT for the /v1/admin route (Gateway-validated).
+  schemas:
+    Session:
+      type: object
+      required: [org_id, role, permissions]
+      properties:
+        org_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [viewer, operator, admin]
+        subject:
+          type: string
+        permissions:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: Effective permission set for the role.
+    Stats:
+      type: object
+      properties:
+        total_devices:
+          type: integer
+        online_devices:
+          type: integer
+        offline_devices:
+          type: integer
+        total_policies:
+          type: integer
+        active_policies:
+          type: integer
+        total_groups:
+          type: integer
+        expiring_certificates:
+          type: integer
+        urgent_certificates:
+          type: integer
+          description: Certificates expiring within 48 hours.
+        violations_24h:
+          type: integer
+        violations_total:
+          type: integer
+        exempt_devices:
+          type: integer
+        device_presence:
+          type: object
+          additionalProperties:
+            type: integer
+        policy_status:
+          type: object
+          additionalProperties:
+            type: integer
+    Policy:
+      type: object
+      required: [policy_id, version_epoch, payload, ed25519_signature]
+      properties:
+        policy_id:
+          type: string
+        version_epoch:
+          type: integer
+          format: int64
+        payload:
+          type: string
+          format: byte
+          description: Base64-encoded signed policy document bytes.
+        ed25519_signature:
+          type: string
+          format: byte
+          description: Base64-encoded Ed25519 signature over the plaintext payload.
+    PolicySummary:
+      type: object
+      required: [policy_id, version_epoch, status]
+      properties:
+        policy_id:
+          type: string
+        version_epoch:
+          type: integer
+          format: int64
+        description:
+          type: string
+        signing_key_id:
+          type: string
+        created_by:
+          type: string
+        payload_size:
+          type: integer
+        has_signature:
+          type: boolean
+        status:
+          type: string
+          enum: [active, superseded]
+    Device:
+      type: object
+      required: [device_id, status, presence]
+      properties:
+        device_id:
+          type: string
+        common_name:
+          type: string
+        serial:
+          type: string
+        status:
+          type: string
+          enum: [pending, enrolled, revoked, decommissioned]
+        presence:
+          type: string
+          enum: [online, offline, unknown]
+        group:
+          type: string
+        platform:
+          type: string
+        agent_version:
+          type: string
+        enrolled_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        cert_not_after:
+          type: string
+          format: date-time
+        certificate_expiring:
+          type: boolean
+        certificate_expiry_urgent:
+          type: boolean
+          description: Certificate expires within 48 hours.
+        exempt:
+          type: boolean
+          description: True when the device skips enforcement (administrator PC).
+        exempt_reason:
+          type: string
+        violation_count:
+          type: integer
+          description: Number of blocked attempts recorded for the device.
+    DevicePolicy:
+      type: object
+      required: [device_id, exempt, domain_overrides]
+      properties:
+        device_id:
+          type: string
+        exempt:
+          type: boolean
+        exempt_reason:
+          type: string
+        domain_overrides:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: Per-device domain rules that differ from the organisation policy.
+    DevicePolicyUpdate:
+      type: object
+      required: [exempt, domain_overrides]
+      properties:
+        exempt:
+          type: boolean
+        exempt_reason:
+          type: string
+        domain_overrides:
+          type: object
+          additionalProperties:
+            type: boolean
+    DeviceReport:
+      type: object
+      required: [device, policy, violations, counts, allowed_domains, summary]
+      properties:
+        device:
+          $ref: '#/components/schemas/Device'
+        policy:
+          $ref: '#/components/schemas/DevicePolicy'
+        violations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Violation'
+        counts:
+          $ref: '#/components/schemas/ViolationCounts'
+        allowed_domains:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+          description: One-paragraph explanation of the current protection state.
+    Violation:
+      type: object
+      required: [id, device_id, kind, target, action, timestamp]
+      properties:
+        id:
+          type: string
+        device_id:
+          type: string
+        kind:
+          type: string
+          enum: [domain, application, external_device]
+        target:
+          type: string
+        action:
+          type: string
+          enum: [blocked, allowed]
+        timestamp:
+          type: string
+          format: date-time
+        policy:
+          type: string
+    ViolationCounts:
+      type: object
+      properties:
+        total:
+          type: integer
+        last_24h:
+          type: integer
+        domain:
+          type: integer
+        application:
+          type: integer
+        external_device:
+          type: integer
+    ApplicationRule:
+      type: object
+      required: [id, name, allowed]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        process:
+          type: string
+        category:
+          type: string
+        allowed:
+          type: boolean
+    ExternalDeviceRule:
+      type: object
+      required: [id, name, allowed]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        detail:
+          type: string
+        allowed:
+          type: boolean
+    DomainRule:
+      type: object
+      required: [domain, allowed, include_subdomains]
+      properties:
+        domain:
+          type: string
+        allowed:
+          type: boolean
+        include_subdomains:
+          type: boolean
+        note:
+          type: string
+    PolicyRules:
+      type: object
+      required: [revision, default_domain_action, applications, external_devices, domains]
+      properties:
+        revision:
+          type: integer
+          format: int64
+        updated_at:
+          type: string
+          format: date-time
+        scope:
+          type: string
+          description: >-
+            'global' for the organisation default or a device group id.
+        inherited:
+          type: boolean
+          description: True when the scope follows the organisation default.
+        default_domain_action:
+          type: string
+          enum: [block, allow]
+          description: Anything not explicitly allowed is blocked.
+        applications:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApplicationRule'
+        external_devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalDeviceRule'
+        domains:
+          type: array
+          items:
+            $ref: '#/components/schemas/DomainRule'
+    PolicyRulesUpdate:
+      type: object
+      required: [applications, external_devices, domains]
+      properties:
+        applications:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApplicationRule'
+        external_devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalDeviceRule'
+        domains:
+          type: array
+          items:
+            $ref: '#/components/schemas/DomainRule'
+        default_domain_action:
+          type: string
+          enum: [block, allow]
+    DomainCatalogService:
+      type: object
+      required: [id, name, category, domains]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        domains:
+          type: array
+          items:
+            type: object
+            required: [domain, allowed, overridden]
+            properties:
+              domain:
+                type: string
+              allowed:
+                type: boolean
+              overridden:
+                type: boolean
+    DeviceGroup:
+      type: object
+      required: [id, name, device_count, depth]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        parent_id:
+          type: string
+        device_count:
+          type: integer
+        depth:
+          type: integer
+    USBDevice:
+      type: object
+      required:
+        - id
+        - serial_number
+        - vendor
+        - model
+        - capacity
+        - label
+        - access_mode
+        - scope
+        - scope_target
+        - status
+        - detected_device_id
+        - detected_at
+        - decided_at
+        - decided_by
+      properties:
+        id:
+          type: string
+          format: uuid
+        serial_number:
+          type: string
+          minLength: 4
+          maxLength: 128
+        vendor:
+          type: string
+        model:
+          type: string
+        capacity:
+          type: string
+        label:
+          type: string
+        access_mode:
+          type: string
+          enum: [read_only, read_write]
+        scope:
+          type: string
+          enum: [global, device, group]
+        scope_target:
+          type: string
+          description: Device id or group id; empty for the global scope.
+        status:
+          type: string
+          enum: [pending, approved, blocked]
+        detected_device_id:
+          type: string
+          description: Endpoint id where the drive was detected; empty when unknown.
+        detected_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          description: RFC3339 decision time, or an empty string while undecided.
+        decided_by:
+          type: string
+          description: Authenticated actor subject; empty while undecided.
+    USBRegistration:
+      type: object
+      required: [serial_number]
+      properties:
+        serial_number:
+          type: string
+          minLength: 4
+          maxLength: 128
+        label:
+          type: string
+        access_mode:
+          type: string
+          enum: [read_only, read_write]
+          default: read_write
+        scope:
+          type: string
+          enum: [global, device, group]
+          default: global
+        scope_target:
+          type: string
+          description: Required when scope is device or group.
+        vendor:
+          type: string
+        model:
+          type: string
+        capacity:
+          type: string
+    USBApproval:
+      type: object
+      properties:
+        access_mode:
+          type: string
+          enum: [read_only, read_write]
+        scope:
+          type: string
+          enum: [global, device, group]
+        scope_target:
+          type: string
+          description: Required when the effective scope is device or group.
+    USBDeviceCounts:
+      type: object
+      required: [pending, approved, blocked]
+      properties:
+        pending:
+          type: integer
+        approved:
+          type: integer
+        blocked:
+          type: integer
+    USBDeviceList:
+      type: object
+      required: [devices, counts]
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/USBDevice'
+        counts:
+          $ref: '#/components/schemas/USBDeviceCounts'
+    PeripheralRule:
+      type: object
+      required: [id, name, description, enabled]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+    PeripheralRules:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/PeripheralRule'
+    PeripheralRulesUpdate:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/PeripheralRule'
+    AuditEvent:
+      type: object
+      required: [event_id, event_type, timestamp, severity, summary]
+      properties:
+        event_id:
+          type: string
+        device_id:
+          type: string
+          description: Empty when the event was not raised by a device.
+        event_type:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        severity:
+          type: string
+          enum: [info, warning, critical]
+        summary:
+          type: string
+        actor:
+          type: string
+        policy:
+          type: string
+        target:
+          type: string
+        serial_number:
+          type: string
+          description: Hardware serial number for removable-storage registry events.
+        metadata:
+          type: object
+          additionalProperties: true
+          description: Optional event context, including USB vendor, model and scope.
+        event_hash:
+          type: string
+          description: Hex-encoded SHA-256 of the event payload.
+        previous_hash:
+          type: string
+          description: Hex-encoded hash of the preceding event in the chain.
+        merkle_root:
+          type: string
+          description: Hex-encoded Merkle root that currently covers the chain.
+    AuditAnchor:
+      type: object
+      required: [seq, root, created_at]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        root:
+          type: string
+          description: Hex-encoded signed Merkle root.
+        signature:
+          type: string
+          description: Hex-encoded signature over the root.
+        created_at:
+          type: string
+          format: date-time
+    EnrollmentToken:
+      type: object
+      required: [jti, org_id]
+      properties:
+        jti:
+          type: string
+        org_id:
+          type: string
+          format: uuid
+        device_id:
+          type: string
+          description: Present on recovery tokens issued for an existing device.
+        command:
+          type: string
+          description: One-line command the operator runs on the endpoint.
+        expires_at:
+          type: string
+          format: date-time

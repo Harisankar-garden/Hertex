@@ -1,0 +1,64 @@
+# Default values for endpoint-security-platform.
+replicaCount: 2
+
+image:
+  repository: endpoint-security/control-plane
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  grpcPort: 50051
+  adminPort: 8080
+
+postgresql:
+  host: postgresql
+  port: 5432
+  database: endpoint_security
+  sslMode: require
+  # Credentials from secret
+  existingSecret: endpoint-security-db
+
+pki:
+  backend: software-hsm  # or: cloud-kms, pkcs11
+  softwareHSM:
+    keyDir: /var/lib/endpoint-security/keys
+  # Cloud KMS config (SaaS)
+  cloudKMS:
+    provider: ""  # aws, gcp, azure
+    keyRing: ""
+
+envelope:
+  # DEK master key from secret (never in values.yaml)
+  existingSecret: endpoint-security-dek
+
+tls:
+  enabled: true
+  certFile: /etc/tls/server.crt
+  keyFile: /etc/tls/server.key
+  caFile: /etc/tls/ca.crt
+
+gateway:
+  envoy:
+    enabled: true
+    image: envoyproxy/envoy:v1.28-latest
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilization: 70
+
+# Air-gapped mode: no external calls
+airGap:
+  enabled: false
+  # All images must be pre-loaded into local registry
+  imageRegistry: registry.internal:5000

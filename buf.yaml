@@ -1,0 +1,21 @@
+version: v2
+
+# The canonical Protobuf module lives in contracts/proto. The repo also keeps a
+# byte-identical copy at endpoint-agent/Contracts/device.proto for the .NET
+# build; restricting the module to contracts/proto keeps buf from treating that
+# copy as a duplicate definition.
+modules:
+  - path: contracts/proto
+
+lint:
+  # The schema is a locked v1.0 contract shared with already-generated Go/C#
+  # stubs, so only correctness/structure rules are enforced. Naming rules that
+  # require a `device.v1` package or `<RPC>Request` message names would break
+  # the existing wire contract.
+  use:
+    - BASIC
+  except:
+    # The canonical proto sits at the module root (contracts/proto/device.proto)
+    # because the checked-in flat Go module and existing consumers import it
+    # from there. A `device/` subdirectory would force nested Go output paths.
+    - PACKAGE_DIRECTORY_MATCH

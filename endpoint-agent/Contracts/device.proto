@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package device;
+
+option go_package = "contracts.proto;device";
+
+message EnrollmentRequest {
+  string jti = 1;
+  string org_id = 2;
+  bytes csr = 3;
+  bytes ak_public_key = 4;
+  bytes ek_certificate = 5;
+}
+
+message EnrollmentResponse {
+  bytes device_certificate = 1;
+  string enrollment_token = 2;
+  uint64 version_epoch = 3;
+}
+
+message PolicyBundle {
+  string policy_id = 1;
+  uint64 version_epoch = 2;
+  bytes payload = 3;
+  bytes ed25519_signature = 4;
+}
+
+message PolicyRequest {
+  string policy_id = 1;
+  uint64 version_epoch = 2;
+}
+
+message PolicyStreamRequest {
+  string device_id = 1;
+  uint64 last_version_epoch = 2;
+}
+
+message AuditEvent {
+  string event_id = 1;
+  string org_id = 2;
+  string device_id = 3;
+  uint64 timestamp_unix = 4;
+  string event_type = 5;
+  bytes payload_hash = 6;
+}
+
+message AuditAck {
+  string event_id = 1;
+  bool accepted = 2;
+  string error_message = 3;
+}
+
+message AuditLogEntry {
+  string event_id = 1;
+  string org_id = 2;
+  string device_id = 3;
+  uint64 timestamp_unix = 4;
+  string event_type = 5;
+  bytes payload_hash = 6;
+}
+
+service DeviceService {
+  rpc Enroll(EnrollmentRequest) returns (EnrollmentResponse);
+  rpc GetPolicy(PolicyRequest) returns (PolicyBundle);
+  rpc StreamPolicies(PolicyStreamRequest) returns (stream PolicyBundle);
+  rpc SubmitAudit(AuditEvent) returns (AuditAck);
+  rpc StreamAudit(stream AuditEvent) returns (AuditAck);
+}

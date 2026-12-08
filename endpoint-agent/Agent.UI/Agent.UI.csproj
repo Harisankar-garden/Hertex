@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- The tray host is a Windows user-session process: Windows Forms is the
+         only UI stack the platform offers for a notification-area icon. -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Lets the Linux CI job compile the Windows-targeting project. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>EndpointAgent.UI</RootNamespace>
+    <AssemblyName>Agent.UI</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NuGetAudit>false</NuGetAudit>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Agent.Core/Agent.Core.csproj" />
+  </ItemGroup>
+
+</Project>

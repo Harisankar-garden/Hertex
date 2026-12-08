@@ -1,0 +1,31 @@
+# Local build/tooling artifacts
+.bin/
+.tmp/
+.cache/
+.gocache/
+node_modules/
+npm-debug.log*
+control-plane/keys/
+control-plane/control-plane
+control-plane/**/*.test
+control-plane/coverage.out
+coverage.out
+*.coverprofile
+*.log
+
+# Admin portal build output
+admin-portal/dist/
+admin-portal/*.tsbuildinfo
+
+# Windows agent packaging output
+dist/
+
+# .NET build output
+endpoint-agent/**/bin/
+endpoint-agent/**/obj/
+endpoint-agent/**/TestResults/
+
+# Editors / OS noise
+.DS_Store
+.idea/
+.vscode/
