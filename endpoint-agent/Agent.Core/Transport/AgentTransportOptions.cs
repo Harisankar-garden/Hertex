@@ -28,6 +28,17 @@ public sealed class AgentTransportOptions
     /// <summary>When true, skip server certificate validation (dev/test only).</summary>
     public bool AllowInsecure { get; set; }
 
+    /// <summary>
+    /// How the server certificate chain is checked for revocation when
+    /// <see cref="ServerCaCertificatePem"/> is configured. The default is
+    /// <see cref="X509RevocationMode.NoCheck"/> so an endpoint with no route
+    /// to a CRL or OCSP responder still connects; operators with reachable
+    /// responders can opt into <see cref="X509RevocationMode.Online"/> or
+    /// <see cref="X509RevocationMode.Offline"/>.
+    /// </summary>
+    public X509RevocationMode ServerCertificateRevocationMode { get; set; } =
+        X509RevocationMode.NoCheck;
+
     /// <summary>Maximum jitter applied to reconnect backoff (default 30s).</summary>
     public TimeSpan ReconnectJitterMax { get; set; } = TimeSpan.FromSeconds(30);
 
