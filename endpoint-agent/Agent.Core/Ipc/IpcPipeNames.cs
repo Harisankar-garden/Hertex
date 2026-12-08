@@ -17,6 +17,9 @@ public static class IpcPipeNames
     /// <summary>Environment variable that overrides <see cref="DefaultPipeId"/>.</summary>
     public const string PipeIdEnvironmentVariable = "ENDPOINT_IPC_PIPE_ID";
 
+    /// <summary>Preferred environment variable that overrides <see cref="DefaultPipeId"/>.</summary>
+    public const string HertexPipeIdEnvironmentVariable = "HERTEX_IPC_PIPE_ID";
+
     /// <summary>Name of the read-only pipe every signed-in user may use.</summary>
     public static string UserPipeName(string pipeId)
     {

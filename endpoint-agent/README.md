@@ -1,4 +1,4 @@
-# Endpoint Agent (.NET 8)
+# Hertex Agent (.NET 8)
 
 This directory contains the Windows endpoint-agent solution.
 
@@ -8,7 +8,7 @@ This directory contains the Windows endpoint-agent solution.
 |---|---|
 | `Agent.Core` | TPM abstraction, simulator, anti-rollback epoch store, Windows NCrypt/TBS provider, mTLS transport, enrollment client, policy stream client, certificate renewal monitor. |
 | `Agent.Service` | Session 0 service process; enrollment bootstrap + persistent policy stream + cert renewal. |
-| `Agent.Watchdog` | Independent watchdog service host; supervises `EndpointSecurityAgent` through SCM, watches the agent heartbeat, and verifies the installed binaries against the hashes the publisher pinned. |
+| `Agent.Watchdog` | Independent watchdog service host; supervises `HertexAgent` through SCM, watches the agent heartbeat, and verifies the installed binaries against the hashes the publisher pinned. |
 | `Agent.UI` | Medium-integrity user process: Windows Forms notification-area tray host that reports the endpoint's status over the agent's local named pipe. |
 | `Agent.Tests` | TPM simulator tests, enrollment integration tests, policy stream tests, cert renewal tests, IPC tests, integrity tests. |
 | `Contracts` | Generates message + gRPC client/server stubs from canonical `contracts/proto/device.proto`. |
@@ -78,8 +78,9 @@ between them.
   polls the user pipe every 15 seconds, shows the endpoint's protection state,
   and can ask for a policy sync over the admin pipe.
 
-Pipe ids can be overridden with `ENDPOINT_IPC_PIPE_ID` so a second agent
-instance can run next to the installed one.
+Pipe ids can be overridden with `HERTEX_IPC_PIPE_ID` (legacy
+`ENDPOINT_IPC_PIPE_ID` still works) so a second agent instance can run next to
+the installed one.
 
 ## CHUNK-2.6: Watchdog Tamper Monitoring
 
@@ -124,7 +125,7 @@ dotnet test endpoint-agent/EndpointAgent.sln -warnaserror
 make agent-test
 ```
 
-431 tests: TPM non-exportability, credential activation, NV rollback,
+434 tests: TPM non-exportability, credential activation, NV rollback,
 enrollment round-trip (in-process gRPC server), policy stream backoff/jitter,
 certificate renewal threshold + callback trigger, the local IPC protocol
 (real named pipes, end to end), the status the tray renders, and the integrity
@@ -133,23 +134,24 @@ manifest / verifier / heartbeat / watchdog monitor.
 ## Running the Service (dev)
 
 ```sh
-ENDPOINT_CP_ADDRESS=http://localhost:50051 \
-ENDPOINT_ORG_ID=<org-uuid> \
-ENDPOINT_JTI=<enrollment-token> \
-ENDPOINT_ALLOW_INSECURE=1 \
+HERTEX_CP_ADDRESS=http://localhost:50051 \
+HERTEX_ORG_ID=<org-uuid> \
+HERTEX_JTI=<enrollment-token> \
+HERTEX_ALLOW_INSECURE=1 \
 dotnet run --project endpoint-agent/Agent.Service
 ```
 
 The service reads `appsettings.json` (section `Agent`) from its executable
-directory; the `ENDPOINT_*` variables above override those values. In
-production it runs as a Windows service named `EndpointSecurityAgent`.
+directory; the `HERTEX_*` variables above override those values. The legacy
+`ENDPOINT_*` names still work. In production it runs as a Windows service named
+`HertexAgent`.
 
 ## Windows packaging
 
 The agent ships as a self-contained win-x64 executable plus an installer:
 
 ```sh
-make agent-publish     # dist/windows/app + EndpointSecurityAgent-<ver>-win-x64.zip
+make agent-publish     # dist/windows/app + HertexAgent-<ver>-win-x64.zip
 ```
 
 On Windows, `deploy/windows/EndpointAgent.iss` wraps the same payload in an

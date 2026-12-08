@@ -58,7 +58,7 @@ internal sealed class TrayHost : ApplicationContext
         _notifyIcon = new NotifyIcon
         {
             Icon = SystemIcons.Shield,
-            Text = Truncate("Endpoint Security Agent — starting…"),
+            Text = Truncate("Hertex Agent — starting…"),
             Visible = true,
             ContextMenuStrip = _menu,
         };
@@ -152,25 +152,25 @@ internal sealed class TrayHost : ApplicationContext
         {
             await _adminClient.TriggerSyncAsync(_cts.Token).ConfigureAwait(true);
             Notify(
-                "Endpoint Security Agent",
+                "Hertex Agent",
                 "The agent was asked to fetch the newest policy.",
                 ToolTipIcon.Info);
         }
         catch (IpcCommandFailedException ex)
         {
-            Notify("Endpoint Security Agent", ex.Message, ToolTipIcon.Warning);
+            Notify("Hertex Agent", ex.Message, ToolTipIcon.Warning);
         }
         catch (IpcPipeUnavailableException ex)
         {
             Notify(
-                "Endpoint Security Agent",
+                "Hertex Agent",
                 $"{ex.Message} Starting the UI as an administrator would allow it.",
                 ToolTipIcon.Warning);
         }
         catch (Exception ex)
         {
             Notify(
-                "Endpoint Security Agent",
+                "Hertex Agent",
                 $"The sync request failed: {ex.Message}",
                 ToolTipIcon.Warning);
         }
@@ -193,18 +193,18 @@ internal sealed class TrayHost : ApplicationContext
         }
         catch (Exception ex)
         {
-            Notify("Endpoint Security Agent", $"The event log could not be opened: {ex.Message}", ToolTipIcon.Warning);
+            Notify("Hertex Agent", $"The event log could not be opened: {ex.Message}", ToolTipIcon.Warning);
         }
     }
 
     private void ShowAbout()
     {
         MessageBox.Show(
-            $"Endpoint Security Agent UI{Environment.NewLine}" +
+            $"Hertex Agent UI{Environment.NewLine}" +
             $"Version {Version()} — {Environment.NewLine}" +
             $"Status pipe: {IpcPipeNames.UserPipeName(IpcPipeNames.ResolvePipeId())}{Environment.NewLine}" +
             $"Admin pipe: {IpcPipeNames.AdminPipeName(IpcPipeNames.ResolvePipeId())}",
-            "About Endpoint Security Agent",
+            "About Hertex Agent",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
     }

@@ -85,7 +85,7 @@ Write-Host "==> pinned the hashes of $($integrityFiles.Count) binaries"
 
 Remove-Item -LiteralPath $workDir -Recurse -Force
 
-$zip = Join-Path $outDir "EndpointSecurityAgent-$Version-win-x64.zip"
+$zip = Join-Path $outDir "HertexAgent-$Version-win-x64.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Compress-Archive -Path (Join-Path $appDir '*') -DestinationPath $zip -CompressionLevel Optimal
 

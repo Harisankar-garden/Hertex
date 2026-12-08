@@ -11,7 +11,7 @@ namespace EndpointAgent.UI;
 /// </summary>
 internal static class Program
 {
-    private const string SingleInstanceMutexName = @"Local\EndpointSecurityAgentUi";
+    private const string SingleInstanceMutexName = @"Local\HertexAgentUi";
 
     [STAThread]
     private static int Main(string[] args)
@@ -34,7 +34,7 @@ internal static class Program
 
         if (!OperatingSystem.IsWindows())
         {
-            Console.Error.WriteLine("The Endpoint Security Agent tray host requires Windows.");
+            Console.Error.WriteLine("The Hertex Agent tray host requires Windows.");
             return 1;
         }
 
@@ -43,7 +43,7 @@ internal static class Program
         using var singleInstance = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var isFirst);
         if (!isFirst)
         {
-            Console.Error.WriteLine("The Endpoint Security Agent tray icon is already running.");
+            Console.Error.WriteLine("The Hertex Agent tray icon is already running.");
             return 0;
         }
 

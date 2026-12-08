@@ -12,6 +12,7 @@ import {
 import { createEnrollmentToken, fetchDevices, fetchGroups } from '../api/admin';
 import type { DeviceGroup, EnrollmentToken } from '../api/types';
 import { Badge } from '../components/ui/Badge';
+import { encodeJoinCode, joinCodeNeedsInsecure } from '../lib/joinCode';
 import { Modal } from './ui/Modal';
 import { useAsyncData } from '../hooks/useAsyncData';
 
@@ -39,6 +40,7 @@ export interface EnrollDeviceModalProps {
 export function EnrollDeviceModal({ open, onClose, initialGroup }: EnrollDeviceModalProps) {
   const [group, setGroup] = useState(initialGroup ?? '');
   const [platform, setPlatform] = useState<(typeof PLATFORMS)[number]['id']>('windows');
+  const [server, setServer] = useState('https://localhost:50051');
   const [hostname, setHostname] = useState('');
   const [token, setToken] = useState<EnrollmentToken | null>(null);
   const [issueError, setIssueError] = useState<string | null>(null);
@@ -64,6 +66,7 @@ export function EnrollDeviceModal({ open, onClose, initialGroup }: EnrollDeviceM
     if (!open) return;
     setGroup(initialGroup ?? '');
     setPlatform('windows');
+    setServer('https://localhost:50051');
     setHostname('');
     setToken(null);
     setIssueError(null);
@@ -72,25 +75,41 @@ export function EnrollDeviceModal({ open, onClose, initialGroup }: EnrollDeviceM
 
   const command = useMemo(() => {
     if (!token) return '';
-    const controlPlane = 'https://<control-plane>:50051';
+
+    const target = server.trim() || 'https://localhost:50051';
+    const insecure = joinCodeNeedsInsecure(target);
+    const code = encodeJoinCode({
+      orgId: token.org_id,
+      jti: token.jti,
+      server: target,
+      expiresAt: token.expires_at,
+      allowInsecure: insecure,
+    });
+
     if (platform === 'windows') {
-      // The agent is installed as a Windows service; the installer writes
-      // appsettings.json from these parameters. There is no `enroll` CLI.
-      return [
-        'EndpointSecurityAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `',
-        `  /CPADDRESS=${controlPlane} \``,
-        `  /ORGID=${token.org_id} /JTI=${token.jti}`,
-      ].join('\n');
+      // The agent is installed as a Windows service; the installer decodes the
+      // join code and writes appsettings.json. There is no `enroll` CLI.
+      const args = [
+        'HertexAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `',
+        `  /SERVER=${target} /CODE=${code}`,
+      ];
+      if (insecure) {
+        args[1] += ' /ALLOWINSECURE=1';
+      }
+      return args.join('\n');
     }
 
     // Linux is a development-only path: run the service from source.
     return [
-      `export ENDPOINT_CP_ADDRESS=${controlPlane}`,
-      `export ENDPOINT_ORG_ID=${token.org_id}`,
-      `export ENDPOINT_JTI=${token.jti}`,
+      `export HERTEX_CP_ADDRESS=${target}`,
+      `export HERTEX_ORG_ID=${token.org_id}`,
+      `export HERTEX_JTI=${token.jti}`,
+      insecure ? 'export HERTEX_ALLOW_INSECURE=1' : '',
       'dotnet run --project endpoint-agent/Agent.Service',
-    ].join('\n');
-  }, [token, platform]);
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }, [token, platform, server]);
 
   const connected = useMemo(() => {
     if (!token) return undefined;
@@ -185,6 +204,27 @@ export function EnrollDeviceModal({ open, onClose, initialGroup }: EnrollDeviceM
         </div>
 
         <div>
+          <label
+            htmlFor="enroll-server"
+            className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-surface-500 dark:text-slate-400"
+          >
+            Control-plane address
+          </label>
+          <input
+            id="enroll-server"
+            value={server}
+            onChange={(event) => setServer(event.target.value)}
+            placeholder="https://192.168.1.50:50051"
+            className="input font-mono"
+          />
+          <p className="mt-1.5 text-[11px] text-surface-500 dark:text-slate-400">
+            The endpoint must reach this address. An IP is enough — the installer
+            adds <code className="font-mono">https://</code> and{' '}
+            <code className="font-mono">:50051</code> when they are omitted.
+          </p>
+        </div>
+
+        <div>
           <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-surface-500 dark:text-slate-400">
             Operating system
           </span>
@@ -254,10 +294,11 @@ export function EnrollDeviceModal({ open, onClose, initialGroup }: EnrollDeviceM
                 </button>
               </div>
               <p className="mt-1.5 text-[11px] text-surface-500 dark:text-slate-400">
-                Replace <code className="font-mono">&lt;control-plane&gt;</code> with
-                your gRPC endpoint (default{' '}
-                <code className="font-mono">https://localhost:50051</code>) and run
-                as Administrator.
+                Run this once, as Administrator, on the new endpoint. The join code
+                carries the organisation, the single-use token and the server
+                address; it expires with the token. Use{' '}
+                <code className="font-mono">/ALLOWINSECURE=1</code> only for a lab
+                stack that serves plaintext <code className="font-mono">http://</code>.
               </p>
             </div>
 

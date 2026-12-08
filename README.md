@@ -1,8 +1,8 @@
-# Endpoint Security Platform
+# Hertex
 
-A multi-tenant, zero-trust endpoint security platform: a Go control plane with
-PostgreSQL row-level security, an Envoy gateway, a React admin console, and a
-.NET 8 Windows endpoint agent.
+**Hertex** is a multi-tenant, zero-trust endpoint security platform: a Go control
+plane with PostgreSQL row-level security, an Envoy gateway, a React admin
+console, and a .NET 8 Windows endpoint agent (the **Hertex Agent**).
 
 - **Architecture map:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
 - **Problem statement & threat model:** [`Project Core.md`](Project%20Core.md)
@@ -47,7 +47,7 @@ scripts/          Contract generation, verification, Windows publish
 ## Verify everything
 
 ```sh
-make verify     # Go vet + tests, contracts, C# build, 431 .NET tests, lint
+make verify     # Go vet + tests, contracts, C# build, 434 .NET tests, lint
 ```
 
 Other gates: `make integration` (PostgreSQL), `make rls-fuzz`,
@@ -90,6 +90,33 @@ docker compose build control-plane   # Go binaries (server, admin, authz)
 docker compose build admin-portal    # SPA + Nginx
 ```
 
+### Enroll a Windows endpoint in one step
+
+With the stack running, print a ready-to-paste installer command:
+
+```sh
+make lab-enroll
+# or: ./scripts/lab-enroll.sh
+# Windows host: .\scripts\lab-enroll.ps1 -HostIp 192.168.1.50
+```
+
+The script detects the host's LAN address, waits for the admin API, issues a
+single-use token, and prints one line:
+
+```text
+HertexAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SERVER=http://192.168.1.50:50051 /CODE=HRTX1.eyJvIjoi... /ALLOWINSECURE=1
+```
+
+Run it as Administrator inside the Windows VM. The **join code** (`HRTX1.…`)
+carries the organisation, token, server and (when present) the policy-signing
+public key, so there is nothing else to copy. The console's **Enroll device**
+dialog produces the same command. `SERVER` may be a bare IP; the installer adds
+`https://` and `:50051` when omitted.
+
+> The token is single-use and expires in 15 minutes. Re-run `make lab-enroll` to
+> issue a fresh code. `/ALLOWINSECURE=1` exists only because the compose stack
+> serves plaintext gRPC; a production install uses `https://` plus mTLS.
+
 ## Run the control plane
 
 ```sh
@@ -107,7 +134,7 @@ go run ./cmd/admin -db-user postgres -db-password postgres \
 See [`control-plane/README.md`](control-plane/README.md) for the non-superuser
 role setup, TLS, PKI, and gateway configuration.
 
-## Run the admin portal (Hertex)
+## Run the Hertex console
 
 The admin portal is a React + Vite application in `admin-portal/`. It needs an
 admin API as well as the web development server. For local UI work, use the
@@ -225,10 +252,10 @@ time.
 ## Build the Windows agent installer
 
 ```sh
-make agent-publish   # dist/windows/app + EndpointSecurityAgent-<ver>-win-x64.zip
+make agent-publish   # dist/windows/app + HertexAgent-<ver>-win-x64.zip
 ```
 
 On Windows, compile `deploy/windows/EndpointAgent.iss` with Inno Setup 6 to get
-a one-click `EndpointSecurityAgentSetup-<ver>-win-x64.exe`. Build, silent
+a one-click `HertexAgentSetup-<ver>-win-x64.exe`. Build, silent
 install, and troubleshooting steps are in
 [`deploy/windows/README.md`](deploy/windows/README.md).

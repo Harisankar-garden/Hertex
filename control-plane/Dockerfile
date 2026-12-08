@@ -7,11 +7,11 @@
 #
 # Build context is the repository root (the module has local replace
 # directives for ./pki and ../contracts/proto/go):
-#   docker build -f control-plane/Dockerfile -t esp/control-plane .
+#   docker build -f control-plane/Dockerfile -t hertex/control-plane .
 #
 # The image entrypoint is the gRPC server. Override it for the other binaries:
-#   docker run … esp/control-plane /usr/local/bin/admin
-#   docker run … esp/control-plane /usr/local/bin/authz
+#   docker run … hertex/control-plane /usr/local/bin/admin
+#   docker run … hertex/control-plane /usr/local/bin/authz
 # -------------------------------------------------
 
 # STAGE 1: build

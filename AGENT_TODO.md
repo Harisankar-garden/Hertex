@@ -1,4 +1,4 @@
-# Endpoint Agent — TODO
+# Hertex Agent — TODO
 
 Goal: turn the agent from **"enrolls and receives policy"** into **"actually enforces policy, reports violations, and stays enrolled"**.
 
@@ -179,7 +179,7 @@ The set has the three parts ADR-002 asks for:
 
 - the Microsoft signers (`Microsoft Windows`, `Microsoft Corporation`,
   `Microsoft .NET`) so Windows itself keeps running;
-- the agent's install directory — `C:\Program Files\Endpoint Security Agent`
+- the agent's install directory — `C:\Program Files\Hertex Agent`
   by default, resolved from the running process in production — because the
   agent is signed with the organisation's own certificate (Phase 7.4), not
   with a Microsoft one, so no publisher rule can stand in for the path rule;
@@ -338,7 +338,7 @@ loop around it.
   permission) verifies the device exists, then issues a 15-minute single-use
   recovery token and installer command. Healthy agents do not need it.
 - **Agent:** `CertificateStore` persists the issued certificate under
-  `%ProgramData%\EndpointSecurityAgent\device-cert.pem` (or `Agent:CertificatePath`)
+  `%ProgramData%\HertexAgent\device-cert.pem` (or `Agent:CertificatePath`)
   so a restart no longer needs a consumed token. `CertificateRenewalClient`
   signs a CSR with the same TPM key and calls `RenewCertificate`; the callback
   persists the new cert, re-binds it to the TPM key (`ITpmProvider.AttachCertificate`),
@@ -369,10 +369,10 @@ loop around it.
 ## Phase 7 — Packaging & operations
 
 - [W] 7.1 Ship `Agent.UI` + `Agent.Watchdog` in the installer — publish script, Inno payload, and copy/registration now include all three exes; awaiting Windows VM verification
-- [W] 7.2 Register the watchdog as a separate SCM service with mutual restart — `Agent.Watchdog` is now a real Windows service host supervising `EndpointSecurityAgent`; installer registers `EndpointSecurityAgentWatchdog` with recovery + peer-start; awaiting Windows VM verification
+- [W] 7.2 Register the watchdog as a separate SCM service with mutual restart — `Agent.Watchdog` is now a real Windows service host supervising `HertexAgent`; installer registers `HertexAgentWatchdog` with recovery + peer-start; awaiting Windows VM verification
 - [x] 7.3 Auto-update channel (signed manifest + version check) — `GetUpdateManifest` serves a canonical JSON release manifest signed with the org policy key; `-update-manifest-file` loads/validates it; the agent verifies the Ed25519 signature, checks org binding and outer-field parity, and compares semver against the running assembly version every 6h
 - [W] 7.4 Sign the installer + binaries (`signtool`) — `deploy/windows/sign-release.ps1` signs every payload artifact and the installer with SHA-256 + an RFC 3161 timestamp, verifies each one with `signtool verify /pa /v`, cross-checks `Get-AuthenticodeSignature`, and fails the run if anything is left unsigned or unverified; the PFX password is never printed. Awaiting Windows VM verification against a real certificate and timestamp service
-- [W] 7.5 Windows Event Log source registration in the installer — installer registers/removes `EndpointSecurityAgent` and `EndpointSecurityAgentWatchdog` idempotently; awaiting Windows VM verification
+- [W] 7.5 Windows Event Log source registration in the installer — installer registers/removes `HertexAgent` and `HertexAgentWatchdog` idempotently; awaiting Windows VM verification
 
 **The tray host and its named-pipe client are implemented** (`Agent.UI` +
 `Agent.Core/Ipc/`). The UI used to be a console skeleton; it is now a
@@ -443,7 +443,7 @@ by the ordinary test suite; the alert path needs the Windows VM.
 
 ## Phase 8 — Verification gate
 
-- [x] 8.1 `dotnet test endpoint-agent/EndpointAgent.sln` (431 passing, 2026-12-05)
+- [x] 8.1 `dotnet test endpoint-agent/EndpointAgent.sln` (434 passing, 2026-12-05)
 - [x] 8.2 `cd control-plane && go build ./... && go vet ./... && go test ./...` (passing via `make verify`)
 - [x] 8.3 `cd admin-portal && npx tsc -b --noEmit && npm run build` (passing, 2026-11-30)
 - [x] 8.4 `make contracts-lint` (OpenAPI + Protobuf valid, 2026-11-30)

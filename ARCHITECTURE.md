@@ -1,6 +1,6 @@
 # Architecture map
 
-A guided tour of the endpoint-security-platform repository: what each
+A guided tour of the Hertex repository: what each
 component does, how the pieces connect, and which commands prove they work.
 
 ```
@@ -204,8 +204,8 @@ permission with `rbac.Check`, and serves inventory data scoped by `WithOrgTx`.
 | `Agent.Core` | library | TPM abstraction, enrollment, policy stream, mTLS transport, cache, IPC, enforcement adapters. |
 | `Agent.Service` | `Agent.Service.exe` | Windows service host (`Microsoft.Extensions.Hosting` + `AddWindowsService`): enroll, stream policies, renew certificates. |
 | `Agent.UI` | `Agent.UI.exe` | User-session tray host (Windows Forms notification-area icon): polls the agent service over the local named pipe and shows the endpoint's protection state. |
-| `Agent.Watchdog` | `Agent.Watchdog.exe` | Independent watchdog service host: supervises `EndpointSecurityAgent` through SCM, watches the agent heartbeat, and verifies the installed binaries against the hashes the publisher pinned. |
-| `Agent.Tests` | test project | 431 TPM simulator, enrollment, stream, cache, IPC, enforcement, integrity, and renewal tests. |
+| `Agent.Watchdog` | `Agent.Watchdog.exe` | Independent watchdog service host: supervises `HertexAgent` through SCM, watches the agent heartbeat, and verifies the installed binaries against the hashes the publisher pinned. |
+| `Agent.Tests` | test project | 434 TPM simulator, enrollment, stream, cache, IPC, enforcement, integrity, and renewal tests. |
 
 Configuration for the service comes from `appsettings.json` (`Agent` section)
 with `ENDPOINT_*` environment overrides. See
@@ -266,7 +266,7 @@ admin API with `-dev-insecure`. See `SECURITY.md`.
 ## Verification gates
 
 ```sh
-make verify          # Go vet+tests, contract build, C# build, 431 .NET tests, lint
+make verify          # Go vet+tests, contract build, C# build, 434 .NET tests, lint
 make gateway-test    # ext_authz + gateway middleware (-race)
 make admin-test      # admin API routes, assertions, RBAC, inventory
 make integration     # PostgreSQL integration tests (needs TEST_*_DATABASE_URL)
@@ -297,7 +297,7 @@ The locked contract hashes and the per-chunk history are in
   set before falling back to `global`. An empty group matches only org-wide
   assignments, so it is not a wildcard.
 - `Agent.UI` is a real tray host: it runs in the signed-in user's session with zero privileges, asks the service for its status over a local named pipe, and shows the result. The service answers on a user pipe (open to every authenticated user, read-only commands only) and a separate admin pipe whose DACL admits only SYSTEM and BUILTIN\Administrators, with the caller's token checked before a privileged command runs.
-- `Agent.Watchdog` supervises `EndpointSecurityAgent` through SCM and watches it
+- `Agent.Watchdog` supervises `HertexAgent` through SCM and watches it
   independently: the service writes a heartbeat every 5 seconds, and the
   watchdog treats a stale heartbeat as a tamper signal. The publisher pins the
   SHA-256 and size of the three shipped binaries in `agent-integrity.json`; the

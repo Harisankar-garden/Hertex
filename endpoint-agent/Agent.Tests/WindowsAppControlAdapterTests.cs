@@ -729,7 +729,7 @@ public sealed class AppControlNativeTests
     {
         Assert.Equal("CiTool.exe", AppControlNative.CiToolFileName);
         Assert.Equal("ConvertFrom-CIPolicy", AppControlNative.CompileCommandlet);
-        Assert.Equal("EndpointSecurityAgent\\wdac", AppControlNative.PolicyDirectoryName);
+        Assert.Equal("HertexAgent\\wdac", AppControlNative.PolicyDirectoryName);
         Assert.Equal(3, AppControlNative.RetainedPolicyFiles);
     }
 

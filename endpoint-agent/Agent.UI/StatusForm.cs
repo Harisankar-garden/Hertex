@@ -18,7 +18,7 @@ internal sealed class StatusForm : Form
     {
         ArgumentNullException.ThrowIfNull(summary);
 
-        Text = "Endpoint Security Agent";
+        Text = "Hertex Agent";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = false;

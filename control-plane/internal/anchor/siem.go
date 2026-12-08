@@ -119,7 +119,7 @@ func (e *HTTPSIEMExporter) Export(ctx context.Context, events []audit.SIEMEvent)
 		return fmt.Errorf("anchor: build SIEM request: %w", err)
 	}
 	request.Header.Set("Content-Type", contentType)
-	request.Header.Set("User-Agent", "endpoint-security-platform/1.0")
+	request.Header.Set("User-Agent", "hertex/1.0")
 	if e.token != "" {
 		request.Header.Set("Authorization", "Bearer "+e.token)
 	}

@@ -138,7 +138,7 @@ public sealed record AgentStatusSummary(
             : $"Enforcement: {string.Join(", ", status.ActiveAdapters)}");
         details.Add($"Queued audit events: {status.PendingAuditEvents}");
 
-        var tooltip = Truncate($"Endpoint Security Agent — {headline}", MaxTooltipLength);
+        var tooltip = Truncate($"Hertex Agent — {headline}", MaxTooltipLength);
         return new AgentStatusSummary(level, headline, tooltip, details);
     }
 
@@ -153,7 +153,7 @@ public sealed record AgentStatusSummary(
         return new AgentStatusSummary(
             AgentStatusLevel.Error,
             "Agent service unreachable",
-            Truncate("Endpoint Security Agent — service unreachable", MaxTooltipLength),
+            Truncate("Hertex Agent — service unreachable", MaxTooltipLength),
             details);
     }
 

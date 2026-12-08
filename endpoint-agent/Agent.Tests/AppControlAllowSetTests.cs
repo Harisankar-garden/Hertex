@@ -57,7 +57,7 @@ public sealed class AppControlAllowSetTests
     {
         var paths = AppControlAllowSet.Default.AllowedPaths;
 
-        Assert.Contains(@"C:\Program Files\Endpoint Security Agent\*", paths);
+        Assert.Contains(@"C:\Program Files\Hertex Agent\*", paths);
         Assert.Contains(@"C:\Program Files\dotnet\*", paths);
     }
 
@@ -65,10 +65,10 @@ public sealed class AppControlAllowSetTests
     public void Create_CoversEverythingBelowTheDirectory()
     {
         var set = AppControlAllowSet.Create(
-            @"C:\Program Files\Endpoint Security Agent",
+            @"C:\Program Files\Hertex Agent",
             [@"C:\Windows\System32"]);
 
-        Assert.Contains(@"C:\Program Files\Endpoint Security Agent\*", set.AllowedPaths);
+        Assert.Contains(@"C:\Program Files\Hertex Agent\*", set.AllowedPaths);
         Assert.Contains(@"C:\Windows\System32\*", set.AllowedPaths);
     }
 
@@ -109,7 +109,7 @@ public sealed class AppControlAllowSetTests
         var paths = Elements(document, "FilePath")
             .Select(element => element.Attribute("Path")?.Value)
             .ToList();
-        Assert.Contains(@"C:\Program Files\Endpoint Security Agent\*", paths);
+        Assert.Contains(@"C:\Program Files\Hertex Agent\*", paths);
         Assert.Contains(@"C:\Program Files\dotnet\*", paths);
     }
 
@@ -119,8 +119,8 @@ public sealed class AppControlAllowSetTests
         var plan = AppControlPolicyPlanner.Build(EnabledPolicy());
 
         Assert.Equal(3, plan.RequiredPublisherRules.Count);
-        Assert.Contains(plan.RequiredAllowedPaths, path => path.Contains("Endpoint Security Agent"));
-        Assert.Contains(plan.AllowedPaths, path => path.Contains("Endpoint Security Agent"));
+        Assert.Contains(plan.RequiredAllowedPaths, path => path.Contains("Hertex Agent"));
+        Assert.Contains(plan.AllowedPaths, path => path.Contains("Hertex Agent"));
     }
 
     [Fact]
@@ -139,7 +139,7 @@ public sealed class AppControlAllowSetTests
     {
         var plan = AppControlPolicyPlanner.Build(EnabledPolicy(
             publishers: ["publisher=Microsoft Windows"],
-            allowedProcesses: [@"C:\Program Files\Endpoint Security Agent\Agent.Service.exe"]));
+            allowedProcesses: [@"C:\Program Files\Hertex Agent\Agent.Service.exe"]));
 
         Assert.Equal(
             plan.PublisherRules.Count,
@@ -159,7 +159,7 @@ public sealed class AppControlAllowSetTests
 
         Assert.Contains(@"D:\Agent\*", paths);
         Assert.Contains(@"D:\Runtime\*", paths);
-        Assert.DoesNotContain(@"C:\Program Files\Endpoint Security Agent\*", paths);
+        Assert.DoesNotContain(@"C:\Program Files\Hertex Agent\*", paths);
     }
 
     [Fact]
@@ -183,7 +183,7 @@ public sealed class AppControlAllowSetTests
     {
         var error = Assert.Throws<AppControlPlanningException>(
             () => AppControlPolicyPlanner.Build(EnabledPolicy(
-                blockedProcesses: [@"C:\Program Files\Endpoint Security Agent\*"])));
+                blockedProcesses: [@"C:\Program Files\Hertex Agent\*"])));
 
         Assert.Contains("lock the endpoint up", error.Message, StringComparison.Ordinal);
     }
@@ -193,7 +193,7 @@ public sealed class AppControlAllowSetTests
     {
         var error = Assert.Throws<AppControlPlanningException>(
             () => AppControlPolicyPlanner.Build(EnabledPolicy(
-                blockedProcesses: [@"C:\Program Files\Endpoint Security Agent\Agent.Service.exe"])));
+                blockedProcesses: [@"C:\Program Files\Hertex Agent\Agent.Service.exe"])));
 
         Assert.Contains("lock the endpoint up", error.Message, StringComparison.Ordinal);
     }

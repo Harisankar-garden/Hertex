@@ -8,16 +8,16 @@ The payload contains three processes:
 
 | Binary | Role | SCM service |
 |---|---|---|
-| `Agent.Service.exe` | Enrollment, policy stream, certificate renewal, enforcement. | `EndpointSecurityAgent` |
-| `Agent.Watchdog.exe` | Independent supervisor / tamper monitor. | `EndpointSecurityAgentWatchdog` |
+| `Agent.Service.exe` | Enrollment, policy stream, certificate renewal, enforcement. | `HertexAgent` |
+| `Agent.Watchdog.exe` | Independent supervisor / tamper monitor. | `HertexAgentWatchdog` |
 | `Agent.UI.exe` | Medium-integrity user status UI: a notification-area tray host that reports the endpoint's protection state over the agent's local named pipe (Start Menu shortcut). | none (user process) |
 
 Two artifacts are supported:
 
 | Artifact | Built with | Use |
 |---|---|---|
-| `EndpointSecurityAgent-<ver>-win-x64.zip` | `make agent-publish` (any OS) | Portable payload; install with `install-agent.ps1`. |
-| `EndpointSecurityAgentSetup-<ver>-win-x64.exe` | Inno Setup 6 on Windows | One-click installer with Add/Remove Programs entry. |
+| `HertexAgent-<ver>-win-x64.zip` | `make agent-publish` (any OS) | Portable payload; install with `install-agent.ps1`. |
+| `HertexAgentSetup-<ver>-win-x64.exe` | Inno Setup 6 on Windows | One-click installer with Add/Remove Programs entry. |
 
 Both use the same install logic (`install-agent.ps1`), so behaviour is
 identical.
@@ -71,8 +71,8 @@ dist/windows/
     install-agent.ps1
     uninstall-agent.ps1
     README.txt
-  EndpointSecurityAgent-0.1.0-win-x64.zip
-  EndpointSecurityAgent-0.1.0-win-x64.zip.sha256
+  HertexAgent-0.1.0-win-x64.zip
+  HertexAgent-0.1.0-win-x64.zip.sha256
 ```
 
 Override the version with `AGENT_VERSION=1.2.3 make agent-publish`.
@@ -89,7 +89,7 @@ Inno Setup cannot run on Linux. On a Windows build machine:
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" deploy\windows\EndpointAgent.iss
 ```
 
-Output: `dist\windows\EndpointSecurityAgentSetup-<version>-win-x64.exe`.
+Output: `dist\windows\HertexAgentSetup-<version>-win-x64.exe`.
 
 The script lists `Agent.Service.exe`, `Agent.Watchdog.exe`, and `Agent.UI.exe`
 explicitly, so compilation fails if the publish step did not produce all
@@ -106,16 +106,32 @@ set AGENT_VERSION=1.2.3
 
 ### Setup .exe (interactive)
 
-Run `EndpointSecurityAgentSetup-0.1.0-win-x64.exe` as Administrator. The wizard
-installs to `C:\Program Files\Endpoint Security Agent`, registers both
+Run `HertexAgentSetup-0.1.0-win-x64.exe` as Administrator. The wizard
+installs to `C:\Program Files\Hertex Agent`, registers both
 services, creates the Application event log sources, adds a Start Menu
 shortcut to `Agent.UI.exe`, and starts the main service (and, best-effort, the
 watchdog).
 
 ### Setup .exe (silent, for deployment tools)
 
+The console's **Enroll device** dialog (or `make lab-enroll`) produces a
+one-line command with a join code:
+
 ```bat
-EndpointSecurityAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
+HertexAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
+  /SERVER=192.168.1.50 ^
+  /CODE=HRTX1.eyJvIjoiMDAwMDAwMDAt...
+```
+
+`/SERVER` accepts a bare IP or hostname; `https://` and `:50051` are added when
+omitted. The join code (`HRTX1.<base64url>`) carries the organisation, the
+single-use token, the server address and, when present, the policy-signing
+public key, so nothing else is needed.
+
+The older explicit parameters still work:
+
+```bat
+HertexAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
   /CPADDRESS=https://cp.example.com:50051 ^
   /ORGID=0f8fad5b-d9cb-469f-a165-70867728950e ^
   /JTI=4f2c9c1e-...
@@ -123,24 +139,30 @@ EndpointSecurityAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORE
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `CPADDRESS` | `https://localhost:50051` | Control-plane gRPC endpoint. |
-| `ORGID` | empty | Organisation UUID. |
-| `JTI` | empty | Single-use enrollment token. |
+| `SERVER` | empty | Control-plane address; scheme and `:50051` are inferred. |
+| `CODE` | empty | Join code from the console (`HRTX1.<base64url>`). |
+| `CPADDRESS` | `https://localhost:50051` | Control-plane gRPC endpoint (legacy). |
+| `ORGID` | empty | Organisation UUID (legacy). |
+| `JTI` | empty | Single-use enrollment token (legacy). |
+| `POLICYKEY` | empty | Org Ed25519 policy-signing public key (PEM/hex/base64). |
 | `KEYNAME` | `device-identity` | TPM key name. |
 | `SERVERCA` | empty | PEM file with the control-plane CA chain. |
-| `ALLOWINSECURE` | `0` | `1` skips TLS validation (lab only). |
+| `ALLOWINSECURE` | `0` | `1` skips TLS validation (lab only; implied by `http://`). |
 | `NOSTART` | `0` | `1` registers both services without starting either. |
 
-Without `ORGID`/`JTI` the service starts, logs a configuration error to the
-Application event log, and exits with code 78. Re-run the installer with the
-token, or edit `appsettings.json` and restart the service.
+Without an org and token (either from `CODE` or `ORGID`/`JTI`) the service
+starts, logs a configuration error to the Application event log, and exits with
+code 78. Re-run the installer with a fresh code, or edit `appsettings.json` and
+restart the service.
 
 ### Portable zip
 
 ```powershell
-Expand-Archive EndpointSecurityAgent-0.1.0-win-x64.zip -DestinationPath C:\Temp\agent
+Expand-Archive HertexAgent-0.1.0-win-x64.zip -DestinationPath C:\Temp\agent
 Set-Location C:\Temp\agent
 Set-ExecutionPolicy -Scope Process Bypass -Force
+.\install-agent.ps1 -Server 192.168.1.50 -Code HRTX1.eyJvIjoiMDAwMDAwMDAt...
+# or the explicit form:
 .\install-agent.ps1 -ControlPlaneAddress https://cp.example.com:50051 `
                     -OrgId <uuid> -Jti <token>
 ```
@@ -152,12 +174,12 @@ services, replaces binaries and config, re-registers, starts).
 
 `Agent.Watchdog.exe` is a real Windows service host
 (`Microsoft.Extensions.Hosting.WindowsServices` + `AddWindowsService`). Every
-30 seconds it asks SCM for the state of `EndpointSecurityAgent` and starts it
+30 seconds it asks SCM for the state of `HertexAgent` and starts it
 again if it is stopped or start-pending. This complements SCM recovery: the
 watchdog survives a clean stop or an exhausted recovery window.
 
 On top of supervision it watches three things and writes every problem to the
-Application event log under the `EndpointSecurityAgentWatchdog` source:
+Application event log under the `HertexAgentWatchdog` source:
 
 | Check | Cadence | What it means |
 |---|---|---|
@@ -166,7 +188,7 @@ Application event log under the `EndpointSecurityAgentWatchdog` source:
 | Binary integrity | 5 min | A shipped binary no longer matches the hash the publisher pinned. |
 
 The heartbeat is written by `Agent.Service` into
-`C:\Program Files\Endpoint Security Agent\agent-heartbeat.json` every 5
+`C:\Program Files\Hertex Agent\agent-heartbeat.json` every 5
 seconds, using an atomic write (a temporary file that is moved into place), so
 the watchdog never reads half a heartbeat. A service that is alive but has
 stopped writing it is a tamper signal in its own right: an attacker who
@@ -181,7 +203,7 @@ the file must not be a way to silence the check.
 
 The publisher pins the SHA-256 and the size of `Agent.Service.exe`,
 `Agent.Watchdog.exe`, and `Agent.UI.exe` in
-`C:\Program Files\Endpoint Security Agent\agent-integrity.json`
+`C:\Program Files\Hertex Agent\agent-integrity.json`
 (`scripts/publish-windows.sh` and `scripts/publish-windows.ps1` write it; the
 signing script re-pins it after signing, because signing rewrites the
 executables). `appsettings.json` is deliberately **not** pinned: it is meant
@@ -223,21 +245,21 @@ service leads to a restart, and that replacing a pinned binary produces a
 
 | Item | Value |
 |---|---|
-| Main service name | `EndpointSecurityAgent` |
-| Main display name | `Endpoint Security Agent` |
-| Main binary | `C:\Program Files\Endpoint Security Agent\Agent.Service.exe` |
+| Main service name | `HertexAgent` |
+| Main display name | `Hertex Agent` |
+| Main binary | `C:\Program Files\Hertex Agent\Agent.Service.exe` |
 | Main start type | Automatic |
 | Main recovery | restart 5s, restart 15s, then run failure command (60s); reset after 24h |
-| Watchdog service name | `EndpointSecurityAgentWatchdog` |
-| Watchdog display name | `Endpoint Security Agent Watchdog` |
-| Watchdog binary | `C:\Program Files\Endpoint Security Agent\Agent.Watchdog.exe` |
-| Watchdog start type | Automatic, depends on `EndpointSecurityAgent` |
+| Watchdog service name | `HertexAgentWatchdog` |
+| Watchdog display name | `Hertex Agent Watchdog` |
+| Watchdog binary | `C:\Program Files\Hertex Agent\Agent.Watchdog.exe` |
+| Watchdog start type | Automatic, depends on `HertexAgent` |
 | Watchdog recovery | restart 5s, restart 15s, then run failure command (60s); reset after 24h |
-| Event log sources | `EndpointSecurityAgent`, `EndpointSecurityAgentWatchdog` (Application) |
-| Start Menu shortcut | `Endpoint Security Agent` → `Agent.UI.exe` |
-| Config | `C:\Program Files\Endpoint Security Agent\appsettings.json` |
-| Integrity manifest | `C:\Program Files\Endpoint Security Agent\agent-integrity.json` |
-| Heartbeat file | `C:\Program Files\Endpoint Security Agent\agent-heartbeat.json` |
+| Event log sources | `HertexAgent`, `HertexAgentWatchdog` (Application) |
+| Start Menu shortcut | `Hertex Agent` → `Agent.UI.exe` |
+| Config | `C:\Program Files\Hertex Agent\appsettings.json` |
+| Integrity manifest | `C:\Program Files\Hertex Agent\agent-integrity.json` |
+| Heartbeat file | `C:\Program Files\Hertex Agent\agent-heartbeat.json` |
 | SID type | unrestricted (both services) |
 
 ### Mutual restart
@@ -249,12 +271,12 @@ the peer), and `failureflag 1` makes a non-zero exit count as a failure. That
 gives a best-effort mutual restart without a third helper process:
 
 ```
-EndpointSecurityAgent fails        -> restarts itself -> starts EndpointSecurityAgentWatchdog
-EndpointSecurityAgentWatchdog fails -> restarts itself -> starts EndpointSecurityAgent
+HertexAgent fails        -> restarts itself -> starts HertexAgentWatchdog
+HertexAgentWatchdog fails -> restarts itself -> starts HertexAgent
 ```
 
 The watchdog adds proactive supervision on top of SCM recovery: every 30
-seconds it queries `EndpointSecurityAgent` through `ServiceController` and asks
+seconds it queries `HertexAgent` through `ServiceController` and asks
 SCM to start it if it is stopped or start-pending. It also watches the
 heartbeat and the pinned binary hashes (see "Binary integrity" above).
 
@@ -264,31 +286,31 @@ production TPM/NCrypt and WFP adapters require.
 The main process is a normal `Microsoft.Extensions.Hosting` host with
 `AddWindowsService()`. In a console session (`Agent.Service.exe`) it runs
 interactively; under SCM it uses the Windows service lifetime and writes to the
-Application event log under `EndpointSecurityAgent`.
+Application event log under `HertexAgent`.
 
 ## 5. Verify and troubleshoot
 
 ```powershell
-Get-Service EndpointSecurityAgent, EndpointSecurityAgentWatchdog
-sc.exe qc EndpointSecurityAgent
-sc.exe qc EndpointSecurityAgentWatchdog
-sc.exe qfailure EndpointSecurityAgent
-Get-EventLog -LogName Application -Source EndpointSecurityAgent -Newest 20
+Get-Service HertexAgent, HertexAgentWatchdog
+sc.exe qc HertexAgent
+sc.exe qc HertexAgentWatchdog
+sc.exe qfailure HertexAgent
+Get-EventLog -LogName Application -Source HertexAgent -Newest 20
 
 # Inspect the wired components without configuring anything:
-& "C:\Program Files\Endpoint Security Agent\Agent.Service.exe" --describe
-& "C:\Program Files\Endpoint Security Agent\Agent.Watchdog.exe" --describe
-& "C:\Program Files\Endpoint Security Agent\Agent.UI.exe" --describe
+& "C:\Program Files\Hertex Agent\Agent.Service.exe" --describe
+& "C:\Program Files\Hertex Agent\Agent.Watchdog.exe" --describe
+& "C:\Program Files\Hertex Agent\Agent.UI.exe" --describe
 
 # Run the service once in the foreground to see enrollment output:
-& "C:\Program Files\Endpoint Security Agent\Agent.Service.exe"
+& "C:\Program Files\Hertex Agent\Agent.Service.exe"
 ```
 
 | Symptom | Cause / fix |
 |---|---|
 | Service stops immediately, event 7034 | Missing `OrgId`/`Jti` (exit 78). Re-run installer with `/ORGID` `/JTI`, or edit `appsettings.json`. |
 | `Enrollment failed; retrying` | Wrong `CPADDRESS`, control plane down, expired token, or TLS trust failure. Check `ServerCaPath` / `AllowInsecure`. |
-| Watchdog service stops with 1053 | The service host failed to start. Check `Agent.Watchdog.exe --describe` and the Application event log under `EndpointSecurityAgentWatchdog`. |
+| Watchdog service stops with 1053 | The service host failed to start. Check `Agent.Watchdog.exe --describe` and the Application event log under `HertexAgentWatchdog`. |
 | `sc.exe create` returns 1073 | Service already exists; run `uninstall-agent.ps1` first or use the installer (it replaces the registration). |
 | SmartScreen blocks the setup | Expected for unsigned builds. Sign the release with `deploy\windows\sign-release.ps1` (see §10). |
 
@@ -296,14 +318,14 @@ Get-EventLog -LogName Application -Source EndpointSecurityAgent -Newest 20
 
 ```powershell
 # Setup .exe install
-"C:\Program Files\Endpoint Security Agent\uninstall-agent.ps1"   # or Apps & features
+"C:\Program Files\Hertex Agent\uninstall-agent.ps1"   # or Apps & features
 
 # Portable install
 .\uninstall-agent.ps1            # add -KeepData to keep the directory
 ```
 
 The uninstaller stops and deletes both SCM registrations (watchdog first),
-removes the `EndpointSecurityAgent` and `EndpointSecurityAgentWatchdog`
+removes the `HertexAgent` and `HertexAgentWatchdog`
 Application event log sources, and removes the install directory. It is
 idempotent and safe to run twice.
 
@@ -320,12 +342,12 @@ verified on Linux.
 - [ ] `ISCC.exe deploy\windows\EndpointAgent.iss` compiles with no "source file
       not found" error.
 - [ ] After install, all three `.exe` files exist in
-      `C:\Program Files\Endpoint Security Agent`.
-- [ ] The Start Menu shows `Endpoint Security Agent`, and it launches
+      `C:\Program Files\Hertex Agent`.
+- [ ] The Start Menu shows `Hertex Agent`, and it launches
       `Agent.UI.exe`: a notification-area icon appears next to the clock, with
       no console window. The tooltip shows the endpoint's protection state.
 - [ ] The tray icon turns into a warning/error icon when the agent service is
-      stopped (`Stop-Service EndpointSecurityAgent`) and recovers by itself
+      stopped (`Stop-Service HertexAgent`) and recovers by itself
       when the service is started again.
 - [ ] The agent service listens on the user pipe: `Get-ChildItem
       \\.\pipe\ | Where-Object Name -Like 'endpoint_*'` shows
@@ -333,12 +355,12 @@ verified on Linux.
 
 ### 7.2 — Watchdog service and mutual restart
 
-- [ ] `Get-Service EndpointSecurityAgentWatchdog` exists.
-- [ ] `sc.exe qc EndpointSecurityAgentWatchdog` shows
-      `BINARY_PATH_NAME : "C:\Program Files\Endpoint Security Agent\Agent.Watchdog.exe"`
-      and `DEPENDENCIES : EndpointSecurityAgent`.
-- [ ] `sc.exe qfailure EndpointSecurityAgent` and
-      `sc.exe qfailure EndpointSecurityAgentWatchdog` show the 5s/15s/60s
+- [ ] `Get-Service HertexAgentWatchdog` exists.
+- [ ] `sc.exe qc HertexAgentWatchdog` shows
+      `BINARY_PATH_NAME : "C:\Program Files\Hertex Agent\Agent.Watchdog.exe"`
+      and `DEPENDENCIES : HertexAgent`.
+- [ ] `sc.exe qfailure HertexAgent` and
+      `sc.exe qfailure HertexAgentWatchdog` show the 5s/15s/60s
       actions and the peer-start failure command.
 - [ ] Kill `Agent.Service.exe` from Task Manager; SCM restarts it (and the
       watchdog failure command starts the watchdog).
@@ -348,26 +370,26 @@ verified on Linux.
 
 ### 7.3 — Binary integrity and tamper alerts
 
-- [ ] `C:\Program Files\Endpoint Security Agent\agent-integrity.json` exists and
+- [ ] `C:\Program Files\Hertex Agent\agent-integrity.json` exists and
       lists `Agent.Service.exe`, `Agent.Watchdog.exe`, and `Agent.UI.exe` with a
       SHA-256 and a size.
 - [ ] The manifest matches the files on disk:
       ```powershell
-      $m = Get-Content 'C:\Program Files\Endpoint Security Agent\agent-integrity.json' -Raw | ConvertFrom-Json
+      $m = Get-Content 'C:\Program Files\Hertex Agent\agent-integrity.json' -Raw | ConvertFrom-Json
       foreach ($e in $m.files) {
-          (Get-FileHash -Algorithm SHA256 "C:\Program Files\Endpoint Security Agent\$($e.file_name)").Hash.ToLowerInvariant() -eq $e.sha256
+          (Get-FileHash -Algorithm SHA256 "C:\Program Files\Hertex Agent\$($e.file_name)").Hash.ToLowerInvariant() -eq $e.sha256
       }
       ```
       every line is `True`.
-- [ ] `C:\Program Files\Endpoint Security Agent\agent-heartbeat.json` exists and
+- [ ] `C:\Program Files\Hertex Agent\agent-heartbeat.json` exists and
       its `written_at_utc` advances every few seconds.
 - [ ] Replace a pinned binary (keep a backup of the original):
       ```powershell
-      Copy-Item 'C:\Program Files\Endpoint Security Agent\Agent.Service.exe' "$env:TEMP\Agent.Service.exe.bak"
-      Add-Content 'C:\Program Files\Endpoint Security Agent\Agent.Service.exe' 'tampered'
+      Copy-Item 'C:\Program Files\Hertex Agent\Agent.Service.exe' "$env:TEMP\Agent.Service.exe.bak"
+      Add-Content 'C:\Program Files\Hertex Agent\Agent.Service.exe' 'tampered'
       ```
       Within 5 minutes the Application event log under
-      `EndpointSecurityAgentWatchdog` shows a `BinaryModified` alert, and the
+      `HertexAgentWatchdog` shows a `BinaryModified` alert, and the
       alert is not repeated every check while the problem persists.
 - [ ] Restore the original binary; the alert stops and the file is reported
       clean again.
@@ -395,10 +417,10 @@ verified on Linux.
 ### 7.5 — Event Log sources
 
 - [ ] Before install, neither source exists:
-      `[System.Diagnostics.EventLog]::SourceExists('EndpointSecurityAgent')`
+      `[System.Diagnostics.EventLog]::SourceExists('HertexAgent')`
       is `False`.
 - [ ] After install, both sources exist and `Get-EventLog -LogName Application
-      -Source EndpointSecurityAgent` works.
+      -Source HertexAgent` works.
 - [ ] Re-running the installer does not error on an already-registered source.
 - [ ] After uninstall, `SourceExists` is `False` for both sources.
 
@@ -414,7 +436,7 @@ verified on Linux.
 - **Watchdog is implemented but Windows-unverified.** `Agent.Watchdog` now has
   `Microsoft.Extensions.Hosting.WindowsServices` + `AddWindowsService` and a
   `ServiceController`-based supervision loop. The service name is
-  `EndpointSecurityAgentWatchdog`, matching the installer and Event Log source.
+  `HertexAgentWatchdog`, matching the installer and Event Log source.
   It also watches the agent heartbeat and the pinned binary hashes and reports
   `BinaryModified` / `BinaryMissing` / `BinarySizeMismatch` / `BinaryUnreadable`
   / `IntegrityCheckFailed` alerts — all of that still needs a Windows VM to
@@ -515,14 +537,14 @@ script correctly reports the artifact as failed.
 $env:ESP_SIGNING_PFX_PASSWORD = '<pfx password>'
 powershell -ExecutionPolicy Bypass -File deploy\windows\sign-release.ps1 `
     -PayloadPath dist\windows\app `
-    -InstallerPath dist\windows\EndpointSecurityAgentSetup-0.1.0-win-x64.exe `
+    -InstallerPath dist\windows\HertexAgentSetup-0.1.0-win-x64.exe `
     -CertificatePath C:\certs\release.pfx
 
 # Production: the certificate is already installed in the user's certificate
 # store (or in an HSM-backed store), so only the thumbprint is needed.
 powershell -ExecutionPolicy Bypass -File deploy\windows\sign-release.ps1 `
     -PayloadPath dist\windows\app `
-    -InstallerPath dist\windows\EndpointSecurityAgentSetup-0.1.0-win-x64.exe `
+    -InstallerPath dist\windows\HertexAgentSetup-0.1.0-win-x64.exe `
     -CertificateThumbprint 0123456789ABCDEF0123456789ABCDEF01234567
 ```
 
@@ -607,7 +629,7 @@ after the Inno Setup build, and before publishing the artifacts:
   run: |
     ./deploy/windows/sign-release.ps1 `
       -PayloadPath dist/windows/app `
-      -InstallerPath (Get-ChildItem dist/windows -Filter 'EndpointSecurityAgentSetup-*.exe' | Select-Object -First 1).FullName `
+      -InstallerPath (Get-ChildItem dist/windows -Filter 'HertexAgentSetup-*.exe' | Select-Object -First 1).FullName `
       -CertificatePath $env:ESP_SIGNING_PFX_PATH
 
 - name: Re-pack the signed payload (any OS)

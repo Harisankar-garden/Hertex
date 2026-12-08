@@ -1,4 +1,4 @@
-# Endpoint Security Platform — Terraform Infrastructure
+# Hertex — Terraform Infrastructure
 # Provisions: VPC, PostgreSQL (RDS), KMS, S3 WORM bucket, ECS/EKS cluster.
 
 terraform {

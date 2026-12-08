@@ -38,12 +38,44 @@ is handed to a Windows VM.
   `run.txt`; `.gitignore` now covers `run.txt`, `nohup.out`, `*.out`, `*.pid`
   and the agent heartbeat/integrity files. Added `LICENSE` (MIT) and
   `SECURITY.md`. `README.md`, `ARCHITECTURE.md` and `you-know.md` were refreshed
-  with the container instructions, the current 431-test count, and the
+  with the container instructions, the current 434-test count, and the
   dependency-scan status.
 - **Still gated on Windows hardware:** the full Phase 8.5 sweep (install →
   enroll → policy → real block → audit row → revoke), the real WFP/USB/WDAC
   paths, TPM 4.5, installer/service/Event Log/signing checks, and the tray/UI
   behaviour. PKCS#11/HSM and a real WebAuthn IdP remain vendor-dependent.
+
+## Hertex Rebrand and One-Step Enrollment
+
+The product and endpoint service were rebranded from the generic "Endpoint
+Security Platform / Endpoint Security Agent" names to **Hertex** and the
+**Hertex Agent**.
+
+- **User-visible identifiers:** SCM services `HertexAgent` and
+  `HertexAgentWatchdog`; install directory `C:\Program Files\Hertex Agent`;
+  Event Log sources `HertexAgent` / `HertexAgentWatchdog`; policy directory
+  `%ProgramData%\HertexAgent`; installer `HertexAgentSetup-<ver>-win-x64.exe`;
+  payload `HertexAgent-<ver>-win-x64.zip`; WFP sub-layer, WDAC policy name and
+  tray strings all read "Hertex Agent".
+- **Internal identifiers unchanged on purpose:** Go module `control-plane`,
+  database `endpoint_security`, assemblies `Agent.Service.exe` /
+  `Agent.Watchdog.exe` / `Agent.UI.exe`, and named-pipe prefixes. Renaming them
+  would break upgrades for no user benefit.
+- **Environment variables:** `HERTEX_*` is preferred; legacy `ENDPOINT_*` names
+  are still read, and `HERTEX_*` wins when both are present
+  (`AgentOptions.ApplyEnvironment`, plus `HERTEX_IPC_PIPE_ID`).
+- **One-step enrollment:** the console issues a join code
+  `HRTX1.<base64url(JSON)>` containing organisation, JTI, control-plane address,
+  expiry and the optional policy-signing public key. The installer accepts
+  `/SERVER=<ip>` + `/CODE=<join-code>`, infers `https://` and `:50051`, and
+  decodes the rest (`install-agent.ps1 -Server / -Code`). The old
+  `/CPADDRESS` + `/ORGID` + `/JTI` form still works.
+- **Lab bootstrap:** `make lab-enroll` (or `scripts/lab-enroll.sh` /
+  `scripts/lab-enroll.ps1`) detects the host IP, waits for the admin API,
+  issues a token and prints the exact Windows command.
+- **Tests:** `joinCode.test.ts` covers the browser encoder; three
+  `AgentOptionsEnvironmentTests` cover the `HERTEX_*` / legacy precedence.
+  Current counts: 434 .NET tests, 58 portal tests.
 
 ## Phase 6.2: Policy Distribution from the Editable Rules
 
@@ -132,7 +164,7 @@ The 7-day device certificate is no longer a cliff.
 - **Agent (`Agent.Core/Certificates/`)**
   - `CertificateStore` persists the public certificate atomically; the private
     key stays in the TPM. Default path:
-    `%ProgramData%\EndpointSecurityAgent\device-cert.pem`, override with
+    `%ProgramData%\HertexAgent\device-cert.pem`, override with
     `Agent:CertificatePath` / `ENDPOINT_CERTIFICATE_PATH`.
   - `CertificateRenewalClient` builds a CSR with the stored TPM key and calls
     `RenewCertificate`, returning the new certificate PEM.
@@ -347,8 +379,8 @@ Rebuilt from a single-file skeleton into a production-style console:
 - `Agent.Service` is now a real Windows service host (`Microsoft.Extensions.Hosting` + `AddWindowsService`, `AgentWorker`, `AgentOptions`).
 - `Properties/PublishProfiles/win-x64.pubxml` in all three executables: self-contained, single-file, win-x64, compression on, trimming off.
 - `scripts/publish-windows.sh` (`make agent-publish`) builds `dist/windows/app/` + a versioned zip from any OS.
-- `deploy/windows/install-agent.ps1` registers `EndpointSecurityAgent` with SCM, writes `appsettings.json`, configures recovery, starts the service; `uninstall-agent.ps1` reverses it.
-- `deploy/windows/EndpointAgent.iss` — Inno Setup 6 script producing a one-click `EndpointSecurityAgentSetup-<ver>-win-x64.exe`; supports `/CPADDRESS /ORGID /JTI /KEYNAME /SERVERCA /ALLOWINSECURE /NOSTART`.
+- `deploy/windows/install-agent.ps1` registers `HertexAgent` with SCM, writes `appsettings.json`, configures recovery, starts the service; `uninstall-agent.ps1` reverses it.
+- `deploy/windows/EndpointAgent.iss` — Inno Setup 6 script producing a one-click `HertexAgentSetup-<ver>-win-x64.exe`; supports `/CPADDRESS /ORGID /JTI /KEYNAME /SERVERCA /ALLOWINSECURE /NOSTART`.
 - `deploy/windows/README.md` + `README.txt` — build, install, silent-deploy, troubleshoot, limitations.
 - `ARCHITECTURE.md` — component map and data flows.
 
@@ -419,8 +451,8 @@ and override iteration order not leaking into the bundle.
   the silent-install parameters.
 - **Watchdog service:** `Agent.Watchdog` is now a real
   `Microsoft.Extensions.Hosting` host with `AddWindowsService` (service name
-  `EndpointSecurityAgentWatchdog`). A `WatchdogWorker` queries
-  `EndpointSecurityAgent` through `ServiceController` every 30 seconds and asks
+  `HertexAgentWatchdog`). A `WatchdogWorker` queries
+  `HertexAgent` through `ServiceController` every 30 seconds and asks
   SCM to start it if stopped or start-pending. On non-Windows it idles so the
   solution still builds/tests on Linux.
 - **Installer registration:** both services get SCM recovery
@@ -428,8 +460,8 @@ and override iteration order not leaking into the bundle.
   `-EncodedCommand` that starts the peer, and the watchdog depends on the main
   service. `Agent.UI.exe` ships and is now a real tray host (see "Agent.UI tray
   host and local IPC" below).
-- **Event Log:** the installer registers `EndpointSecurityAgent` and
-  `EndpointSecurityAgentWatchdog` in the Application log idempotently
+- **Event Log:** the installer registers `HertexAgent` and
+  `HertexAgentWatchdog` in the Application log idempotently
   (`New-EventLog`, `eventcreate.exe` fallback); the uninstaller removes both.
 - **Verification:** `bash -n scripts/publish-windows.sh`, a real
   `AGENT_VERSION=0.1.0 bash scripts/publish-windows.sh --no-zip` payload build,
@@ -756,7 +788,7 @@ session 0) and the UI (medium integrity, user session).
 
 The watchdog supervised process liveness and nothing else. It now watches three
 things and writes every problem to the Application event log under the
-`EndpointSecurityAgentWatchdog` source.
+`HertexAgentWatchdog` source.
 
 - **Heartbeat (`Agent.Core/Watchdog/AgentHeartbeat.cs`):** `Agent.Service`
   writes `agent-heartbeat.json` next to the binaries every 5 seconds, with an

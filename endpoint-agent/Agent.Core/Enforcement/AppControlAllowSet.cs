@@ -67,7 +67,7 @@ public sealed record AppControlAllowSet(
     ];
 
     /// <summary>The directory the installer puts the agent into.</summary>
-    public const string DefaultAgentDirectory = @"C:\Program Files\Endpoint Security Agent";
+    public const string DefaultAgentDirectory = @"C:\Program Files\Hertex Agent";
 
     /// <summary>The directory a framework-dependent deployment loads its runtime from.</summary>
     public const string DefaultRuntimeDirectory = @"C:\Program Files\dotnet";

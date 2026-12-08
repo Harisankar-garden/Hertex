@@ -1,4 +1,4 @@
-# Default values for endpoint-security-platform.
+# Default values for hertex.
 replicaCount: 2
 
 image:

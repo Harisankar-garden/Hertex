@@ -1,6 +1,6 @@
 apiVersion: v2
-name: endpoint-security-platform
-description: Multi-Tenant Zero-Trust Endpoint Security Platform
+name: hertex
+description: Hertex — multi-tenant zero-trust endpoint security platform
 type: application
 version: 1.0.0
 appVersion: "1.0.0"

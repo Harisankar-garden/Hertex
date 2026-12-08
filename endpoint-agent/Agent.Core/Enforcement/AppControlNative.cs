@@ -31,7 +31,7 @@ internal static class AppControlNative
     public const string CompileCommandlet = "ConvertFrom-CIPolicy";
 
     /// <summary>The directory below ProgramData that holds the agent's policies.</summary>
-    public const string PolicyDirectoryName = "EndpointSecurityAgent\\wdac";
+    public const string PolicyDirectoryName = "HertexAgent\\wdac";
 
     /// <summary>The timestamp server used when the policy is signed.</summary>
     public const string TimestampServer = "http://timestamp.digicert.com";
@@ -72,7 +72,7 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     /// </param>
     /// <param name="policyDirectory">
     /// The directory the compiled policies are written to. Defaults to
-    /// <c>%ProgramData%\EndpointSecurityAgent\wdac</c>.
+    /// <c>%ProgramData%\HertexAgent\wdac</c>.
     /// </param>
     public NativeAppControlEngine(
         string? signingCertificateThumbprint = null,

@@ -36,7 +36,8 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 builder.Services.AddWindowsService(options => options.ServiceName = ServiceIdentity.Name);
 
 // Host.CreateApplicationBuilder already loads appsettings.json from the
-// content root; AgentOptions.ApplyEnvironment applies the ENDPOINT_* overrides.
+// content root; AgentOptions.ApplyEnvironment applies the HERTEX_* (and legacy
+// ENDPOINT_*) overrides.
 builder.Services
     .AddOptions<AgentOptions>()
     .Bind(builder.Configuration.GetSection("Agent"))
@@ -60,5 +61,5 @@ await builder.Build().RunAsync();
 internal static class ServiceIdentity
 {
     /// <summary>SCM service name; keep in sync with the installer scripts.</summary>
-    public const string Name = "EndpointSecurityAgent";
+    public const string Name = "HertexAgent";
 }

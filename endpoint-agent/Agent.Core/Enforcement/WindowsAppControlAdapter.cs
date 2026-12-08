@@ -228,7 +228,7 @@ public static class AppControlPolicyPlanner
     public const string PolicyVersion = "1.0.0.0";
 
     /// <summary>The display name of the policy the agent installs.</summary>
-    public const string PolicyName = "Endpoint Security Agent Application Control";
+    public const string PolicyName = "Hertex Agent Application Control";
 
     /// <summary>
     /// The rule option that turns the policy into an audit-only policy: the

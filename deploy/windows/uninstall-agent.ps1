@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Stops and removes the Endpoint Security Agent services.
+    Stops and removes the Hertex Agent services.
 
 .DESCRIPTION
     Stops and deletes the watchdog and main SCM registrations, removes the
@@ -20,15 +20,15 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $env:ProgramFiles 'Endpoint Security Agent'),
+    [string]$InstallDir = (Join-Path $env:ProgramFiles 'Hertex Agent'),
     [switch]$KeepData
 )
 
 $ErrorActionPreference = 'Stop'
 
 # Keep in sync with install-agent.ps1 and Agent.Service/Program.cs.
-$serviceName = 'EndpointSecurityAgent'
-$watchdogServiceName = 'EndpointSecurityAgentWatchdog'
+$serviceName = 'HertexAgent'
+$watchdogServiceName = 'HertexAgentWatchdog'
 $eventLogSources = @($serviceName, $watchdogServiceName)
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -92,4 +92,4 @@ if (-not $KeepData -and (Test-Path -LiteralPath $InstallDir)) {
     Remove-Item -LiteralPath $InstallDir -Recurse -Force
 }
 
-Write-Host 'Endpoint Security Agent uninstalled.'
+Write-Host 'Hertex Agent uninstalled.'

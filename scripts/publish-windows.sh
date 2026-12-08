@@ -42,7 +42,7 @@ Environment:
 
 Output:
   dist/windows/app/                                   installer payload
-  dist/windows/EndpointSecurityAgent-<ver>-win-x64.zip
+  dist/windows/HertexAgent-<ver>-win-x64.zip
 EOF
 }
 
@@ -190,7 +190,7 @@ echo "Payload: $APP_DIR"
 ls -lh "$APP_DIR"
 
 if [[ "$MAKE_ZIP" -eq 1 ]]; then
-  ZIP="$OUT_DIR/EndpointSecurityAgent-${AGENT_VERSION}-win-x64.zip"
+  ZIP="$OUT_DIR/HertexAgent-${AGENT_VERSION}-win-x64.zip"
   rm -f "$ZIP"
   if command -v zip >/dev/null 2>&1; then
     (cd "$APP_DIR" && zip -q -r "$ZIP" .)

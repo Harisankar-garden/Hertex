@@ -826,7 +826,7 @@ const server = createServer(async (request, response) => {
           // There is no `endpoint-agent enroll` CLI. The installer writes
           // appsettings.json from these parameters.
           command:
-            'EndpointSecurityAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ' +
+            'HertexAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ' +
             `/CPADDRESS=https://<control-plane>:50051 /ORGID=${ORG_ID} /JTI=${jti}`,
           device_hint: hint,
           expires_at: new Date(Date.now() + ttl * 1000).toISOString(),

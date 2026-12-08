@@ -68,7 +68,7 @@
 
 .EXAMPLE
     .\sign-release.ps1 -PayloadPath dist\windows\app `
-        -InstallerPath dist\windows\EndpointSecurityAgentSetup-0.1.0-win-x64.exe `
+        -InstallerPath dist\windows\HertexAgentSetup-0.1.0-win-x64.exe `
         -CertificatePath C:\certs\release.pfx
 
 .EXAMPLE
@@ -485,7 +485,7 @@ if ($artifacts.Count -eq 0) {
 # ---------------------------------------------------------------------------
 
 Write-Host ''
-Write-Host 'Endpoint Security Agent release signing'
+Write-Host 'Hertex Agent release signing'
 Write-Host "  Payload:      $payloadRoot"
 if ($installerFile) { Write-Host "  Installer:    $installerFile" }
 Write-Host "  signtool:     $signTool"

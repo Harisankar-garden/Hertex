@@ -1,4 +1,4 @@
-# Envoy configuration for the endpoint-security-platform API gateway.
+# Envoy configuration for the Hertex API gateway.
 #
 # Two listeners enforce the AuthN split from Project Core §4.1.A:
 #

@@ -67,7 +67,7 @@ signers, the agent install path, and its runtime) so the machine cannot be
 locked out. It must never install the policy.
 
 **Apply** writes the signed `.cip` under
-`%ProgramData%\EndpointSecurityAgent\wdac\`, records the prior policy list and
+`%ProgramData%\HertexAgent\wdac\`, records the prior policy list and
 product GUID for rollback, then runs `CiTool --update-policy <cip>`.
 
 **Rollback** removes the product policy with `CiTool --remove-policy <guid>` or
@@ -139,7 +139,7 @@ it, and it refuses any policy whose deny rules would override it:
 
 - the Microsoft signers (`Microsoft Windows`, `Microsoft Corporation`,
   `Microsoft .NET`) so Windows itself keeps running;
-- the agent's install directory (`C:\Program Files\Endpoint Security Agent` by
+- the agent's install directory (`C:\Program Files\Hertex Agent` by
   default, resolved from the running process in production) so the agent keeps
   running — the agent is signed with the organisation's own certificate, not
   with a Microsoft one, so no publisher rule can stand in for the path rule;

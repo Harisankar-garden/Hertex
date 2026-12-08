@@ -1,5 +1,5 @@
 # -------------------------------------------------
-# endpoint-security-platform — containerised stack
+# Hertex — containerised stack
 #
 #   docker compose up --build
 #
@@ -22,7 +22,7 @@
 # -------------------------------------------------
 
 x-control-plane-build: &control-plane-build
-  image: esp/control-plane:local
+  image: hertex/control-plane:local
   build:
     context: .
     dockerfile: control-plane/Dockerfile

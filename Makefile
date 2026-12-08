@@ -25,7 +25,7 @@ BUF_CACHE_DIR ?= $(ROOT)/.tmp/buf-cache
 npm_config_cache ?= $(ROOT)/.tmp/npm-cache
 export GOCACHE GOLANGCI_LINT_CACHE BUF_CACHE_DIR npm_config_cache
 
-.PHONY: help all verify test contracts pki-test csharp agent-build agent-test lint contracts-lint integration s3-integration kafka-integration kms-integration rls-fuzz gateway-test authz-build envoy-validate vulncheck tools clean
+.PHONY: help all verify test contracts pki-test csharp agent-build agent-test lint contracts-lint integration s3-integration kafka-integration kms-integration rls-fuzz gateway-test authz-build envoy-validate vulncheck lab-enroll tools clean
 
 help:
 	@printf '%s\n' \
@@ -54,6 +54,7 @@ help:
 	  'make anchor-test    Run the audit anchoring tests with race detector' \
 	  'make envoy-validate Validate deploy/envoy/envoy.yaml in Docker' \
 	  'make vulncheck      Scan Go/npm/NuGet dependencies for known CVEs' \
+	  'make lab-enroll     Print a one-line Windows enrollment command for the compose stack' \
 	  'make tools          Install golangci-lint and buf into .bin/' \
 	  'make clean          Remove local caches and .bin/'
 
@@ -88,6 +89,11 @@ agent-test:
 # payload. The Inno Setup .exe is compiled on Windows from the same payload.
 agent-publish:
 	bash "$(ROOT)/scripts/publish-windows.sh"
+
+# Prints a one-line enrollment command (server + join code) for the running
+# docker-compose stack. Wraps scripts/lab-enroll.sh so the flow is one command.
+lab-enroll:
+	bash "$(ROOT)/scripts/lab-enroll.sh"
 
 lint:
 	@if [ ! -x "$(GOLANGCI_LINT)" ]; then \

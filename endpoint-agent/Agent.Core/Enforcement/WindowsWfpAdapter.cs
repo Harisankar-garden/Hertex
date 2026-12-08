@@ -176,7 +176,7 @@ public static class WfpFilterPlanner
     public const ushort SubLayerWeight = 0x1000;
 
     /// <summary>Name of the sub-layer the agent owns.</summary>
-    public const string SubLayerName = "Endpoint Security Agent";
+    public const string SubLayerName = "Hertex Agent";
 
     /// <summary>Description of the sub-layer the agent owns.</summary>
     public const string SubLayerDescription =
@@ -254,7 +254,7 @@ public static class WfpFilterPlanner
         //    every packet at its layer. An address condition would not do,
         //    because an address mask only matches the addresses it selects.
         filters.Add(new WfpFilterSpec(
-            "Endpoint Security Agent - default deny IPv4",
+            "Hertex Agent - default deny IPv4",
             "Blocks every outbound IPv4 connection that no allow rule matched.",
             WfpFilterAction.Block,
             DenyWeight,
@@ -262,7 +262,7 @@ public static class WfpFilterPlanner
             []));
 
         filters.Add(new WfpFilterSpec(
-            "Endpoint Security Agent - default deny IPv6",
+            "Hertex Agent - default deny IPv6",
             "Blocks every outbound IPv6 connection that no allow rule matched.",
             WfpFilterAction.Block,
             DenyWeight + 1,
@@ -411,7 +411,7 @@ public static class WfpFilterPlanner
         }
 
         return new WfpFilterSpec(
-            $"Endpoint Security Agent - {tag} - {host}",
+            $"Hertex Agent - {tag} - {host}",
             description,
             action,
             weight,

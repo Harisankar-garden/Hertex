@@ -1,4 +1,4 @@
-Endpoint Security Agent - standalone Windows installer payload
+Hertex Agent - standalone Windows installer payload
 ================================================================
 
 Contents
@@ -14,10 +14,10 @@ Contents
 The installer registers two SCM services and two Application event log
 sources:
 
-  Service name:   EndpointSecurityAgent
-  Watchdog name:  EndpointSecurityAgentWatchdog
-  Event log:      Application (sources EndpointSecurityAgent and
-                  EndpointSecurityAgentWatchdog)
+  Service name:   HertexAgent
+  Watchdog name:  HertexAgentWatchdog
+  Event log:      Application (sources HertexAgent and
+                  HertexAgentWatchdog)
 
 NOTE: Agent.Watchdog.exe is a real Windows service that starts the main service
 again when it is stopped. It also watches the agent heartbeat and the binary
@@ -45,28 +45,34 @@ Install
 3. Run:
 
      Set-ExecutionPolicy -Scope Process Bypass -Force
+     .\install-agent.ps1 -Server 192.168.1.50 -Code HRTX1.eyJvIjoiMDAwMDAwMDAt...
+
+   The join code comes from the console's Enroll device dialog (or
+   `make lab-enroll`) and carries the organisation, token and server. The
+   explicit form still works:
+
      .\install-agent.ps1 -ControlPlaneAddress https://cp.example.com:50051 `
                          -OrgId <organisation-uuid> `
                          -Jti <enrollment-token>
 
-   Add -AllowInsecure only for a lab control plane with a self-signed
-   certificate. Add -SkipStart to register both services without starting
+   Add -AllowInsecure only for a lab control plane that serves plaintext
+   http:// gRPC. Add -SkipStart to register both services without starting
    them.
 
 4. Verify:
 
-     Get-Service EndpointSecurityAgent, EndpointSecurityAgentWatchdog
-     Get-EventLog -LogName Application -Source EndpointSecurityAgent -Newest 20
-     Get-EventLog -LogName Application -Source EndpointSecurityAgentWatchdog -Newest 20
-     sc.exe qfailure EndpointSecurityAgent
-     sc.exe qfailure EndpointSecurityAgentWatchdog
+     Get-Service HertexAgent, HertexAgentWatchdog
+     Get-EventLog -LogName Application -Source HertexAgent -Newest 20
+     Get-EventLog -LogName Application -Source HertexAgentWatchdog -Newest 20
+     sc.exe qfailure HertexAgent
+     sc.exe qfailure HertexAgentWatchdog
 
 Silent install (setup .exe)
 ---------------------------
-  EndpointSecurityAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
-    /CPADDRESS=https://cp.example.com:50051 /ORGID=<uuid> /JTI=<token>
+  HertexAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
+    /SERVER=192.168.1.50 /CODE=HRTX1.eyJvIjoiMDAwMDAwMDAt...
 
-  Flags: CPADDRESS, ORGID, JTI, KEYNAME, SERVERCA,
+  Flags: SERVER, CODE, CPADDRESS, ORGID, JTI, POLICYKEY, KEYNAME, SERVERCA,
          ALLOWINSECURE=1 (lab only), NOSTART=1 (register without starting)
 
 Configuration

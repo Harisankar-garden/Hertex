@@ -29,8 +29,8 @@ await builder.Build().RunAsync();
 internal static class WatchdogIdentity
 {
     /// <summary>SCM service name; keep in sync with the installer scripts.</summary>
-    public const string Name = "EndpointSecurityAgentWatchdog";
+    public const string Name = "HertexAgentWatchdog";
 
     /// <summary>The service whose health this watchdog supervises.</summary>
-    public const string SupervisedService = "EndpointSecurityAgent";
+    public const string SupervisedService = "HertexAgent";
 }

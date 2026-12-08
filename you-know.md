@@ -9,17 +9,25 @@
 
 ## 1. What is this project?
 
-**Endpoint Security Platform** is a multi-tenant, zero-trust endpoint security
-and management product. It controls what happens on every Windows PC in an
-organisation from a single web console.
+**Hertex** is a multi-tenant, zero-trust endpoint security and management
+product. It controls what happens on every Windows PC in an organisation from a
+single web console.
+
+> **Naming (2026-12-08):** the product is **Hertex**, the console is the
+> **Hertex console**, and the endpoint service is the **Hertex Agent**
+> (SCM services `HertexAgent` / `HertexAgentWatchdog`). Internal identifiers
+> that users never see — the Go module `control-plane`, the
+> `endpoint_security` database, the assembly names — stay as-is so upgrades do
+> not churn. Legacy `ENDPOINT_*` environment variables are still accepted;
+> `HERTEX_*` wins when both are set.
 
 Think of it as four connected pieces:
 
 | Piece | Stack | Job |
 |---|---|---|
 | **Control plane** | Go, PostgreSQL, gRPC, Envoy | The brain. Owns tenants, devices, policy, identity, audit. |
-| **Admin portal ("Hertex")** | React 18 + TypeScript + Vite + Tailwind | The face. What an administrator actually touches. |
-| **Windows endpoint agent** | .NET 8 (service + watchdog + UI) | The enforcement arm. Lives on every PC, blocks what it is told to block. |
+| **Hertex console** | React 18 + TypeScript + Vite + Tailwind | The face. What an administrator actually touches. |
+| **Hertex Agent** | .NET 8 (service + watchdog + UI) | The enforcement arm. Lives on every PC, blocks what it is told to block. |
 | **Gateway / AuthZ** | Envoy + Go `ext_authz` | The front door. Decides who may call what, per tenant. |
 
 **The product promise in one sentence:** an administrator signs into the console,
@@ -171,7 +179,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 6 | Publisher / hash / audit-only rules end to end (control plane → DB → bundle → agent) | Go + .NET tests | `7f9a28c` |
 | 7 | Policy distribution compiles per-device scope + overrides into the bundle | Go tests | `c3a1516` |
 | 8 | Signed auto-update channel (manifest publish + agent verify) | Go + .NET tests | `9a50fdb` |
-| 9 | OIDC Authorization Code + PKCE login | 51 portal tests | `3dfc0ce`, `0b9c1b6` |
+| 9 | OIDC Authorization Code + PKCE login | 58 portal tests | `3dfc0ce`, `0b9c1b6` |
 | 10 | OIDC JWKS key discovery + rotation in the gateway | Go tests | Phase 4.4 |
 | 11 | Windows packaging + watchdog service host + Event Log registration | builds pass | `23fd868` |
 | 12 | Release code signing script | `pwsh` parse check | `3df251f` |
@@ -271,7 +279,7 @@ docker compose up --build   # full local stack: http://localhost:3000
 cd admin-portal && npx tsc -b --noEmit && npm run build && npm test -- --run
 ```
 
-Current numbers: **431 .NET tests passing**, **51 portal tests passing**, all Go
+Current numbers: **434 .NET tests passing**, **58 portal tests passing**, all Go
 packages green, contracts valid, lint clean. The PostgreSQL integration suite
 (`make integration`) and the RLS fuzz gate (`make rls-fuzz`) also pass against
 a real PostgreSQL 14. `npm audit --omit=dev` and the NuGet vulnerable-package

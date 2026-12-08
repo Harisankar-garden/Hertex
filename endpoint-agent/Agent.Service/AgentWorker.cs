@@ -53,7 +53,7 @@ public sealed class AgentWorker : BackgroundService
         {
             _logger.LogError(
                 "Agent is not configured: set Agent:OrgId in appsettings.json " +
-                "or ENDPOINT_ORG_ID. Service will stop.");
+                "or HERTEX_ORG_ID (legacy ENDPOINT_ORG_ID). Service will stop.");
 
             // EX_CONFIG (78) so the installer / SCM event log shows a clear failure
             // instead of a service that runs but does nothing.
@@ -476,7 +476,7 @@ public sealed class AgentWorker : BackgroundService
         {
             _logger.LogError(
                 "No policy signing public key configured. Set Agent:PolicySigningPublicKey " +
-                "or ENDPOINT_POLICY_PUBLIC_KEY, or set AllowInsecure for local development. " +
+                "or HERTEX_POLICY_PUBLIC_KEY (legacy ENDPOINT_POLICY_PUBLIC_KEY), or set AllowInsecure for local development. " +
                 "Refusing to run without policy verification.");
             return false;
         }
@@ -565,7 +565,7 @@ public sealed class AgentWorker : BackgroundService
         {
             _logger.LogError(
                 "No usable device certificate at {Path} and no enrollment token configured. " +
-                "Set Agent:Jti (ENDPOINT_JTI) or issue a recovery token from the admin console.",
+                "Set Agent:Jti (HERTEX_JTI) or issue a recovery token from the admin console.",
                 certificateStore.Path);
             return null;
         }
@@ -666,7 +666,7 @@ public sealed class AgentWorker : BackgroundService
         var directory = OperatingSystem.IsWindows()
             ? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "EndpointSecurityAgent")
+                "HertexAgent")
             : AppContext.BaseDirectory;
 
         return Path.Combine(directory, "device-cert.pem");

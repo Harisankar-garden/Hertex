@@ -1,4 +1,4 @@
-# Disaster Recovery Runbook — Endpoint Security Platform
+# Disaster Recovery Runbook — Hertex
 
 ## RTO / RPO Targets
 - **RTO (Recovery Time Objective):** < 4 hours

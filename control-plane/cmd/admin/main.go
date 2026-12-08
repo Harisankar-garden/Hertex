@@ -439,10 +439,11 @@ func deviceSubresourcePermission(r *http.Request) rbac.Permission {
 // enrollmentCommand renders the copy-and-paste installer invocation the portal
 // shows for a new or recovering endpoint. There is no `endpoint-agent enroll`
 // subcommand: the agent reads its configuration from appsettings.json (written
-// by the installer) or the ENDPOINT_* environment variables.
+// by the installer) or the HERTEX_* environment variables (legacy ENDPOINT_*
+// names are still accepted).
 func enrollmentCommand(orgID, jti string) string {
 	return fmt.Sprintf(
-		"EndpointSecurityAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "+
+		"HertexAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "+
 			"/CPADDRESS=https://<control-plane>:50051 /ORGID=%s /JTI=%s",
 		orgID, jti,
 	)

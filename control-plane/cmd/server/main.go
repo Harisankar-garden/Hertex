@@ -151,7 +151,7 @@ func run() error {
 			KeyDir: cfg.SoftwareHSMKeyDir,
 		},
 		RootCA: &pki.RootCAConfig{
-			Subject:       "Endpoint Security Platform Root CA",
+			Subject:       "Hertex Root CA",
 			KeyAlgorithm:  pki.KeyAlgorithmECDSAP384,
 			ValidityYears: 10,
 		},

@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Installs the Endpoint Security Agent, its watchdog service, and the UI on a
+    Installs the Hertex Agent, its watchdog service, and the UI on a
     standalone Windows PC.
 
 .DESCRIPTION
     Copies the published agent binaries into Program Files, writes
     appsettings.json from the supplied parameters, registers two SCM services
-    (EndpointSecurityAgent and EndpointSecurityAgentWatchdog), configures SCM
+    (HertexAgent and HertexAgentWatchdog), configures SCM
     recovery so the two services can re-raise each other, registers the
     Application event log sources, and starts both services.
 
@@ -19,6 +19,9 @@
     supervises it through SCM and re-raises it if it stops.
 
 .EXAMPLE
+    .\install-agent.ps1 -Server 192.168.1.50 -Code HRTX1.eyJvIjoi...
+
+.EXAMPLE
     .\install-agent.ps1 -ControlPlaneAddress https://cp.example.com:50051 `
         -OrgId 0f8f... -Jti 4f2c...
 
@@ -29,12 +32,15 @@
 [CmdletBinding()]
 param(
     [string]$SourceDir = $PSScriptRoot,
-    [string]$InstallDir = (Join-Path $env:ProgramFiles 'Endpoint Security Agent'),
+    [string]$InstallDir = (Join-Path $env:ProgramFiles 'Hertex Agent'),
     [string]$ControlPlaneAddress = 'https://localhost:50051',
     [string]$OrgId = '',
     [string]$Jti = '',
     [string]$KeyName = 'device-identity',
     [string]$ServerCaPath = '',
+    [string]$Server = '',
+    [string]$Code = '',
+    [string]$PolicyPublicKey = '',
     [int]$EnrollmentRetrySeconds = 30,
     [switch]$AllowInsecure,
     [switch]$SkipStart,
@@ -45,18 +51,65 @@ $ErrorActionPreference = 'Stop'
 
 # Keep these in sync with ServiceIdentity.Name in Agent.Service/Program.cs and
 # with deploy/windows/EndpointAgent.iss / uninstall-agent.ps1.
-$serviceName = 'EndpointSecurityAgent'
-$serviceDisplayName = 'Endpoint Security Agent'
+$serviceName = 'HertexAgent'
+$serviceDisplayName = 'Hertex Agent'
 $serviceDescription = 'Enrolls this endpoint, maintains the policy stream, and enforces signed policy bundles.'
 
-$watchdogServiceName = 'EndpointSecurityAgentWatchdog'
-$watchdogDisplayName = 'Endpoint Security Agent Watchdog'
-$watchdogDescription = 'Supervises the Endpoint Security Agent service and reports tamper or binary-integrity failures.'
+$watchdogServiceName = 'HertexAgentWatchdog'
+$watchdogDisplayName = 'Hertex Agent Watchdog'
+$watchdogDescription = 'Supervises the Hertex Agent service and reports tamper or binary-integrity failures.'
 
 $eventLogName = 'Application'
 # Microsoft.Extensions.Hosting.WindowsServices logs under the SCM service name,
 # so these are the sources operators see in Event Viewer / Get-EventLog.
 $eventLogSources = @($serviceName, $watchdogServiceName)
+
+# Expands a compact join code issued by the Hertex console:
+#   HRTX1.<base64url(JSON)>
+# The payload carries the organisation, the single-use enrollment token, the
+# control-plane address and (optionally) the org policy-signing public key, so
+# the operator normally passes only /CODE (or -Code).
+function Expand-HertexJoinCode {
+    param([Parameter(Mandatory)][string]$Value)
+
+    if ($Value -notmatch '^HRTX1\.([A-Za-z0-9_-]+)$') {
+        throw 'Invalid join code. Expected a value beginning with HRTX1.'
+    }
+
+    $base64 = $Matches[1].Replace('-', '+').Replace('_', '/')
+    switch ($base64.Length % 4) {
+        0 { }
+        2 { $base64 += '==' }
+        3 { $base64 += '=' }
+        default { throw 'Invalid join code length.' }
+    }
+
+    $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($base64))
+    return $json | ConvertFrom-Json
+}
+
+if ($Code) {
+    $join = Expand-HertexJoinCode -Value $Code
+    if ($join.o) { $OrgId = [string]$join.o }
+    if ($join.j) { $Jti = [string]$join.j }
+    if ($join.s -and -not $Server) { $ControlPlaneAddress = [string]$join.s }
+    if ($join.k) { $PolicyPublicKey = [string]$join.k }
+    if ($join.i) { $AllowInsecure = $true }
+}
+
+if ($Server) { $ControlPlaneAddress = $Server }
+
+# Accept a bare IP or hostname and fill in the conventional port. The operator
+# should not have to remember ":50051".
+if ($ControlPlaneAddress -notmatch '^https?://') {
+    $ControlPlaneAddress = "https://$ControlPlaneAddress"
+}
+if ($ControlPlaneAddress -notmatch ':\d+(/|$)') {
+    $ControlPlaneAddress = $ControlPlaneAddress.TrimEnd('/') + ':50051'
+}
+if ($ControlPlaneAddress -like 'http://*') {
+    $AllowInsecure = $true
+}
 
 function Assert-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -96,7 +149,7 @@ function Register-AgentEventLogSource {
     try {
         $logArg = $LogName.ToUpperInvariant()
         & eventcreate.exe /T INFORMATION /ID 1 /L $logArg `
-            /SO $Source /D 'Endpoint Security Agent event log source registration.' | Out-Null
+            /SO $Source /D 'Hertex Agent event log source registration.' | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "eventcreate.exe exited with $LASTEXITCODE"
         }
@@ -284,7 +337,8 @@ if ($resolvedSource -ne $resolvedTarget) {
 }
 
 # Persist configuration next to the executable. Environment variables
-# (ENDPOINT_*) still override these values at runtime.
+# (HERTEX_*, with legacy ENDPOINT_* still accepted) override these values at
+# runtime.
 $config = [ordered]@{
     Agent = [ordered]@{
         ControlPlaneAddress    = $ControlPlaneAddress
@@ -293,6 +347,7 @@ $config = [ordered]@{
         KeyName                = $KeyName
         AllowInsecure          = [bool]$AllowInsecure
         ServerCaPath           = $ServerCaPath
+        PolicySigningPublicKey = $PolicyPublicKey
         EnrollmentRetrySeconds = $EnrollmentRetrySeconds
     }
     Logging = [ordered]@{
@@ -374,7 +429,7 @@ if (Get-Service -Name $watchdogServiceName -ErrorAction SilentlyContinue) {
 }
 
 Write-Host ''
-Write-Host 'Endpoint Security Agent installed successfully.'
+Write-Host 'Hertex Agent installed successfully.'
 Write-Host "  Service:   $serviceName ($((Get-Service -Name $serviceName).Status))"
 Write-Host "  Watchdog:  $watchdogServiceName ($((Get-Service -Name $watchdogServiceName -ErrorAction SilentlyContinue).Status))"
 Write-Host "  Binaries:  $InstallDir"
