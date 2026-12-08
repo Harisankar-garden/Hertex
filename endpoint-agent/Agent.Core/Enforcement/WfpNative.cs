@@ -245,8 +245,8 @@ internal struct FwpmSubLayer0
     /// <summary>The name and description shown in the WFP console.</summary>
     public FwpmDisplayData0 DisplayData;
 
-    /// <summary>Sub-layer flags. <c>UINT16</c> in the SDK.</summary>
-    public ushort Flags;
+    /// <summary>Sub-layer flags. <c>UINT32</c> in the SDK.</summary>
+    public uint Flags;
 
     /// <summary>The provider that owns the sub-layer, if any.</summary>
     public IntPtr ProviderKey;
@@ -254,7 +254,7 @@ internal struct FwpmSubLayer0
     /// <summary>Provider-specific data.</summary>
     public FwpByteBlob ProviderData;
 
-    /// <summary>The evaluation order of the sub-layer. Lower is evaluated first.</summary>
+    /// <summary>The priority of the sub-layer. Higher is evaluated first.</summary>
     public ushort Weight;
 }
 
@@ -325,7 +325,7 @@ internal struct FwpmFilter0
     /// <summary>The sub-layer the filter belongs to.</summary>
     public Guid SubLayerKey;
 
-    /// <summary>The evaluation order of the filter. Lower is evaluated first.</summary>
+    /// <summary>The priority of the filter. Higher is evaluated first.</summary>
     public FwpValue0 Weight;
 
     /// <summary>The number of conditions in <see cref="FilterCondition"/>.</summary>
@@ -617,10 +617,13 @@ internal sealed class NativeWfpEngine : IWfpEngine
                     ? Wfp.LayerAleAuthConnectV6
                     : Wfp.LayerAleAuthConnectV4,
                 SubLayerKey = subLayerKey,
+                // WFP orders filters from the highest weight to the lowest.
+                // The planner works in the FWP_UINT8 range (1-255) so the
+                // tier weights stay small, stable and easy to reason about.
                 Weight = new FwpValue0
                 {
-                    Type = Wfp.DataTypeUInt32,
-                    Value = new FwpValueUnion { UInt32 = (uint)spec.Weight },
+                    Type = Wfp.DataTypeUInt8,
+                    Value = new FwpValueUnion { UInt8 = checked((byte)spec.Weight) },
                 },
                 NumFilterConditions = (uint)conditions.Length,
                 FilterCondition = conditionsPointer,

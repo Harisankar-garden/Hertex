@@ -156,13 +156,21 @@ public sealed class WindowsWfpAdapterTests
         Assert.Equal(WfpFilterAction.Block, denyV4.Action);
         Assert.Equal(WfpFilterAction.Block, denyV6.Action);
 
-        // WFP evaluates filters in ascending weight and the first terminating
-        // action wins, so the permits must be strictly below the deny.
-        Assert.True(control.Weight < allowed.Weight);
-        Assert.True(allowed.Weight < denyV4.Weight);
-        Assert.True(denyV4.Weight < denyV6.Weight);
+        // WFP evaluates filters from the highest weight to the lowest and the
+        // first terminating action wins, so the permits must be strictly above
+        // the deny. Control-plane permits outrank policy permits; the two
+        // default-deny filters are in different layers and share a tier.
+        Assert.True(control.Weight > allowed.Weight);
+        Assert.True(allowed.Weight > denyV4.Weight);
+        Assert.Equal(denyV4.Weight, denyV6.Weight);
         Assert.Equal(WfpFilterPlanner.ControlPlaneWeight, control.Weight);
         Assert.Equal(WfpFilterPlanner.PolicyWeight, allowed.Weight);
+        Assert.Equal(WfpFilterPlanner.DenyWeight, denyV4.Weight);
+
+        // The weights must fit the FWP_UINT8 range the native layer writes.
+        Assert.InRange(control.Weight, 1, 255);
+        Assert.InRange(allowed.Weight, 1, 255);
+        Assert.InRange(denyV4.Weight, 1, 255);
     }
 
     [Fact]

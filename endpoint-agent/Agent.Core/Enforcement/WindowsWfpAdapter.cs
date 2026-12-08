@@ -64,9 +64,9 @@ public sealed record WfpCondition(
 /// <param name="Description">Operator-facing explanation.</param>
 /// <param name="Action">Permit or block.</param>
 /// <param name="Weight">
-/// Evaluation order within the sub-layer. WFP evaluates filters in ascending
-/// weight and the first terminating action wins, so a lower weight is a
-/// higher priority.
+/// Evaluation order within the sub-layer, as an <c>FWP_UINT8</c> (1-255).
+/// WFP evaluates filters from the highest weight to the lowest and the first
+/// terminating action wins, so a higher weight is a higher priority.
 /// </param>
 /// <param name="Layer">The layer the filter belongs to.</param>
 /// <param name="Conditions">
@@ -151,27 +151,40 @@ public sealed class SystemPolicyAddressResolver : IPolicyAddressResolver
 /// Builds the WFP filter set for a policy.
 ///
 /// The ordering is the security-critical part of this type. WFP evaluates the
-/// filters of a sub-layer in ascending weight and stops at the first
-/// terminating action, so the always-allow rules must sit below every policy
-/// rule and the default deny must sit above all of them.
+/// filters of a sub-layer from the highest weight to the lowest and stops at
+/// the first terminating action, so a <em>higher</em> weight is a higher
+/// priority. The always-allow rules therefore carry the highest weights and
+/// the default deny carries the lowest weight, so it is only reached when no
+/// allow rule matched.
+///
+/// The weights are <c>FWP_UINT8</c> values (1-255). Each tier is a fixed
+/// constant, so adding filters to a tier cannot change the order between
+/// tiers, and the values are stable across releases so an in-place upgrade
+/// produces the same ordering.
 /// </summary>
 public static class WfpFilterPlanner
 {
-    /// <summary>Weight of the first control-plane permit filter.</summary>
-    public const int ControlPlaneWeight = 100;
+    /// <summary>
+    /// Weight of the control-plane permit filters. This is the highest tier:
+    /// a policy can never lock the agent out of the control plane.
+    /// </summary>
+    public const int ControlPlaneWeight = 15;
 
-    /// <summary>Weight of the first policy permit filter.</summary>
-    public const int PolicyWeight = 1000;
-
-    /// <summary>Weight of the default-deny filter. It is the highest weight.</summary>
-    public const int DenyWeight = 65000;
+    /// <summary>Weight of the policy's own permit filters.</summary>
+    public const int PolicyWeight = 10;
 
     /// <summary>
-    /// Weight of the sub-layer itself. Lower is evaluated first.
+    /// Weight of the default-deny filters. This is the lowest non-zero tier,
+    /// so the deny is only reached when no permit filter matched.
+    /// </summary>
+    public const int DenyWeight = 1;
+
+    /// <summary>
+    /// Weight of the sub-layer itself. Higher is evaluated first.
     ///
-    /// The agent deliberately does not use the lowest possible weight: another
-    /// provider (for example the built-in firewall) that installs a more
-    /// restrictive rule in a lower-weight sub-layer must still win.
+    /// The value is deliberately mid-range: a provider that must be able to
+    /// override this sub-layer can install a higher-weight sub-layer, and a
+    /// provider that must not be overridden can install a hard-block filter.
     /// </summary>
     public const ushort SubLayerWeight = 0x1000;
 
@@ -204,7 +217,6 @@ public static class WfpFilterPlanner
         // 1. The control-plane endpoints are always allowed, and they come
         //    first so a policy can never lock the agent out of the control
         //    plane that would otherwise unlock it.
-        var controlWeight = ControlPlaneWeight;
         foreach (var endpoint in policy.ControlPlaneEndpoints)
         {
             var (host, port) = SplitEndpoint(endpoint);
@@ -214,16 +226,14 @@ public static class WfpFilterPlanner
                 port,
                 protocol: null,
                 WfpFilterAction.Permit,
-                controlWeight,
+                ControlPlaneWeight,
                 "control-plane",
                 $"Always allow the control plane ({host}).",
                 unresolved);
             filters.AddRange(built);
-            controlWeight += built.Count;
         }
 
         // 2. The policy's own allow rules.
-        var policyWeight = PolicyWeight;
         foreach (var rule in policy.NetworkRules)
         {
             var protocol = ProtocolNumber(rule.Protocol);
@@ -233,12 +243,11 @@ public static class WfpFilterPlanner
                 rule.Port,
                 protocol,
                 WfpFilterAction.Permit,
-                policyWeight,
+                PolicyWeight,
                 "policy",
                 $"Allowed destination {rule.Destination}:{rule.Port}/{rule.Protocol}.",
                 unresolved);
             filters.AddRange(built);
-            policyWeight += built.Count;
         }
 
         if (unresolved.Count > 0)
@@ -248,11 +257,12 @@ public static class WfpFilterPlanner
                 unresolved);
         }
 
-        // 3. The default deny. It carries the highest weight on both layers
-        //    so it only applies once nothing above it matched. The filters
-        //    have no conditions: a WFP filter without conditions matches
-        //    every packet at its layer. An address condition would not do,
-        //    because an address mask only matches the addresses it selects.
+        // 3. The default deny. It carries the lowest weight on both layers so
+        //    it is only evaluated once every permit above it has been tried.
+        //    The filters have no conditions: a WFP filter without conditions
+        //    matches every packet at its layer. An address condition would
+        //    not do, because an address mask only matches the addresses it
+        //    selects.
         filters.Add(new WfpFilterSpec(
             "Hertex Agent - default deny IPv4",
             "Blocks every outbound IPv4 connection that no allow rule matched.",
@@ -265,7 +275,7 @@ public static class WfpFilterPlanner
             "Hertex Agent - default deny IPv6",
             "Blocks every outbound IPv6 connection that no allow rule matched.",
             WfpFilterAction.Block,
-            DenyWeight + 1,
+            DenyWeight,
             WfpLayer.AleAuthConnectV6,
             []));
 
