@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -221,11 +220,21 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     /// <param name="binaryPath">The path the binary policy is written to.</param>
     private static void CompileToBinary(string xmlPath, string binaryPath)
     {
-        var script =
-            $"{AppControlNative.CompileCommandlet} -XmlFilePath {Quote(xmlPath)} " +
-            $"-BinaryFilePath {Quote(binaryPath)} | Out-Null";
+        // The script text is constant. The paths are handed to PowerShell as
+        // environment variables, so they are never parsed as script.
+        const string script =
+            "$ErrorActionPreference = 'Stop'; " +
+            "ConvertFrom-CIPolicy -XmlFilePath $env:HERTEX_WDAC_XML " +
+            "-BinaryFilePath $env:HERTEX_WDAC_BINARY | Out-Null";
 
-        RunPowerShellOrThrow(script, "the policy could not be compiled");
+        RunPowerShellOrThrow(
+            script,
+            "the policy could not be compiled",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["HERTEX_WDAC_XML"] = xmlPath,
+                ["HERTEX_WDAC_BINARY"] = binaryPath,
+            });
     }
 
     /// <summary>
@@ -235,16 +244,29 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     /// <param name="binaryPath">The path of the compiled policy.</param>
     private void SignPolicy(string binaryPath)
     {
-        var thumbprint = ResolveSigningCertificate();
-        var script =
+        var thumbprint = RequireThumbprint(
+            ResolveSigningCertificate(),
+            "The policy signing certificate thumbprint");
+
+        // Constant script, data passed through the environment. The certificate
+        // path is built at run time from a validated hexadecimal thumbprint.
+        const string script =
             "$ErrorActionPreference = 'Stop'; " +
-            $"$cert = Get-ChildItem -Path Cert:\\LocalMachine\\My\\{thumbprint}; " +
+            "$cert = Get-ChildItem -Path ('Cert:\\LocalMachine\\My\\' + $env:HERTEX_WDAC_THUMBPRINT); " +
             "if (-not $cert) { throw 'The policy signing certificate was not found in the local machine store.' }; " +
-            $"$signature = Set-AuthenticodeSignature -FilePath {Quote(binaryPath)} -Certificate $cert " +
-            $"-HashAlgorithm SHA256 -TimestampServer {Quote(AppControlNative.TimestampServer)}; " +
+            "$signature = Set-AuthenticodeSignature -FilePath $env:HERTEX_WDAC_BINARY -Certificate $cert " +
+            "-HashAlgorithm SHA256 -TimestampServer $env:HERTEX_WDAC_TIMESTAMP; " +
             "if ($signature.Status -ne 'Valid') { throw ('The policy could not be signed: ' + $signature.StatusMessage) }";
 
-        RunPowerShellOrThrow(script, "the policy could not be signed");
+        RunPowerShellOrThrow(
+            script,
+            "the policy could not be signed",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["HERTEX_WDAC_THUMBPRINT"] = thumbprint,
+                ["HERTEX_WDAC_BINARY"] = binaryPath,
+                ["HERTEX_WDAC_TIMESTAMP"] = AppControlNative.TimestampServer,
+            });
     }
 
     /// <summary>
@@ -279,6 +301,28 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     }
 
     /// <summary>
+    /// Validates a certificate thumbprint before it is used to build a
+    /// certificate-store path.
+    ///
+    /// A thumbprint is a plain hexadecimal string. Rejecting anything else
+    /// keeps a malformed operator-supplied value from turning into a
+    /// wildcard or an unintended path, and keeps the value safe even though
+    /// it is passed to PowerShell as data rather than script.
+    /// </summary>
+    private static string RequireThumbprint(string value, string source)
+    {
+        var thumbprint = value.Trim();
+        var validLength = thumbprint.Length is 40 or 64;
+        if (!validLength || !thumbprint.All(Uri.IsHexDigit))
+        {
+            throw new InvalidOperationException(
+                $"{source} is not valid: expected 40 or 64 hexadecimal characters.");
+        }
+
+        return thumbprint.ToUpperInvariant();
+    }
+
+    /// <summary>
     /// Runs <c>CiTool.exe</c> with the given arguments.
     /// </summary>
     /// <param name="arguments">The arguments to pass to the tool.</param>
@@ -298,11 +342,18 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     /// <summary>
     /// Runs a PowerShell script and throws when it fails.
     /// </summary>
-    /// <param name="script">The script to run.</param>
+    /// <param name="script">The script to run. It must be constant text.</param>
     /// <param name="message">What the script was doing, used in the error message.</param>
-    private static void RunPowerShellOrThrow(string script, string message)
+    /// <param name="environment">
+    /// Values the constant script reads from the environment. Passing data
+    /// this way means no value is ever concatenated into the script.
+    /// </param>
+    private static void RunPowerShellOrThrow(
+        string script,
+        string message,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
-        var (exitCode, standardOutput, standardError) = RunPowerShell(script);
+        var (exitCode, standardOutput, standardError) = RunPowerShell(script, environment);
         if (exitCode != 0)
         {
             throw new InvalidOperationException(
@@ -313,9 +364,12 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     /// <summary>
     /// Runs a PowerShell script.
     /// </summary>
-    /// <param name="script">The script to run.</param>
+    /// <param name="script">The script to run. It must be constant text.</param>
+    /// <param name="environment">Environment values the script reads.</param>
     /// <returns>The exit code and the output of the script.</returns>
-    private static (int ExitCode, string StandardOutput, string StandardError) RunPowerShell(string script)
+    private static (int ExitCode, string StandardOutput, string StandardError) RunPowerShell(
+        string script,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var path = Path.Combine(
             Environment.GetEnvironmentVariable("SystemRoot") ?? "C:\\Windows",
@@ -326,7 +380,8 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
 
         return RunProcess(
             path,
-            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
+            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+            environment);
     }
 
     /// <summary>
@@ -334,36 +389,13 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     /// </summary>
     /// <param name="fileName">The program to run.</param>
     /// <param name="arguments">The arguments to pass to the program.</param>
+    /// <param name="environment">Environment values to set for the child.</param>
     /// <returns>The exit code and the output of the process.</returns>
     private static (int ExitCode, string StandardOutput, string StandardError) RunProcess(
         string fileName,
-        IReadOnlyList<string> arguments)
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = fileName,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
-
-        foreach (var argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
-
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"'{fileName}' could not be started.");
-
-        // Both streams are drained before the process is waited for, so a
-        // full pipe cannot deadlock the agent.
-        var standardOutput = process.StandardOutput.ReadToEnd();
-        var standardError = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        return (process.ExitCode, standardOutput, standardError);
-    }
+        IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string>? environment = null)
+        => ProcessRunner.Run(fileName, arguments, environment: environment);
 
     /// <summary>
     /// Looks for the agent's policy in the output of <c>CiTool --list-policies
@@ -613,10 +645,4 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
         }
     }
 
-    /// <summary>
-    /// Quotes a value so it can be embedded in a PowerShell script.
-    /// </summary>
-    /// <param name="value">The value to quote.</param>
-    /// <returns>The quoted value.</returns>
-    private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
 }
