@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
 namespace EndpointAgent.Core.Enforcement;
@@ -412,9 +413,17 @@ internal static class WfpNative
         IntPtr securityDescriptor,
         out ulong id);
 
-    /// <summary>Releases memory that the filter engine allocated.</summary>
+    /// <summary>
+    /// Releases memory that the filter engine allocated.
+    ///
+    /// The SDK signature is <c>void FwpmFreeMemory0(void **p)</c>: it takes the
+    /// address of the pointer, frees <c>*p</c> and nulls it. Declaring the
+    /// parameter as a plain <see cref="IntPtr"/> would pass the structure
+    /// itself, so WFP would read the structure's first eight bytes as a
+    /// pointer and free an arbitrary address.
+    /// </summary>
     [DllImport(Library, ExactSpelling = true)]
-    public static extern uint FwpmFreeMemory0(IntPtr memory);
+    public static extern void FwpmFreeMemory0(ref IntPtr memory);
 }
 
 /// <summary>
@@ -571,7 +580,7 @@ internal sealed class NativeWfpEngine : IWfpEngine
         var result = WfpNative.FwpmSubLayerByKey0(_engine, ref key, out var subLayer);
         if (subLayer != IntPtr.Zero)
         {
-            WfpNative.FwpmFreeMemory0(subLayer);
+            WfpNative.FwpmFreeMemory0(ref subLayer);
             return result == Wfp.ErrorSuccess;
         }
 
@@ -701,8 +710,7 @@ internal sealed class NativeWfpEngine : IWfpEngine
             case WfpConditionKind.RemoteAddressV4:
             {
                 var address = System.Net.IPAddress.Parse(condition.Address ?? "0.0.0.0");
-                var bytes = address.GetAddressBytes();
-                var hostOrder = BitConverter.ToUInt32(bytes, 0);
+                var hostOrder = ToHostOrderV4(address.GetAddressBytes());
                 var mask = IPv4Mask(condition.PrefixLength);
 
                 var value = Marshal.AllocHGlobal(Marshal.SizeOf<FwpV4AddrAndMask>());
@@ -762,6 +770,30 @@ internal sealed class NativeWfpEngine : IWfpEngine
                     condition.Kind,
                     "Unsupported WFP condition.");
         }
+    }
+
+    /// <summary>
+    /// Converts IPv4 address bytes to the 32-bit value WFP expects.
+    ///
+    /// <c>FWP_V4_ADDR_AND_MASK</c> stores the address in host order: the
+    /// dotted-quad read as a normal integer, so <c>10.0.0.1</c> is
+    /// <c>0x0A000001</c>. <see cref="System.Net.IPAddress.GetAddressBytes"/>
+    /// returns network (big-endian) order, so reading it with
+    /// <see cref="BitConverter.ToUInt32(byte[], int)"/> silently byte-swaps
+    /// every filter on little-endian machines and makes it match the wrong
+    /// address.
+    /// </summary>
+    internal static uint ToHostOrderV4(byte[] addressBytes)
+    {
+        ArgumentNullException.ThrowIfNull(addressBytes);
+        if (addressBytes.Length != 4)
+        {
+            throw new ArgumentException(
+                "An IPv4 address must be exactly four bytes.",
+                nameof(addressBytes));
+        }
+
+        return BinaryPrimitives.ReadUInt32BigEndian(addressBytes);
     }
 
     /// <summary>

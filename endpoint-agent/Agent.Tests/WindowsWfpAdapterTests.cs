@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using EndpointAgent.Core.Audit;
 using EndpointAgent.Core.Enforcement;
@@ -603,6 +604,35 @@ public sealed class WfpInteropTests
         Assert.Equal(8, Marshal.SizeOf<FwpV4AddrAndMask>());
         Assert.Equal(0, Marshal.OffsetOf<FwpV4AddrAndMask>(nameof(FwpV4AddrAndMask.Addr)));
         Assert.Equal(4, Marshal.OffsetOf<FwpV4AddrAndMask>(nameof(FwpV4AddrAndMask.Mask)));
+    }
+
+    [Fact]
+    public void FreeMemory_TakesTheAddressOfThePointer()
+    {
+        // The SDK declares FwpmFreeMemory0(void **p). It frees *p and nulls
+        // it, so the managed signature must take the pointer by reference.
+        // Passing it by value would make WFP treat the first eight bytes of
+        // the returned structure as a pointer and free an arbitrary address.
+        var method = typeof(WfpNative).GetMethod(
+            nameof(WfpNative.FwpmFreeMemory0),
+            BindingFlags.Public | BindingFlags.Static);
+
+        Assert.NotNull(method);
+        Assert.Equal(typeof(void), method!.ReturnType);
+        var parameter = Assert.Single(method.GetParameters());
+        Assert.Equal(typeof(IntPtr).MakeByRefType(), parameter.ParameterType);
+    }
+
+    [Fact]
+    public void V4Address_IsConvertedToHostOrder()
+    {
+        // FWP_V4_ADDR_AND_MASK stores the address in host order: the
+        // dotted-quad read as a normal 32-bit integer. IPAddress returns
+        // big-endian bytes, so a naive BitConverter read would byte-swap it.
+        Assert.Equal(0x0A000001u, NativeWfpEngine.ToHostOrderV4([10, 0, 0, 1]));
+        Assert.Equal(0x7F000000u, NativeWfpEngine.ToHostOrderV4([127, 0, 0, 0]));
+        Assert.Equal(0xC0A80101u, NativeWfpEngine.ToHostOrderV4([192, 168, 1, 1]));
+        Assert.Equal(0xFFFFFFFFu, NativeWfpEngine.ToHostOrderV4([255, 255, 255, 255]));
     }
 
     [Fact]

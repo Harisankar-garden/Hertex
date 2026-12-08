@@ -280,10 +280,11 @@ docker compose up --build   # full local stack: http://localhost:3000
 cd admin-portal && npx tsc -b --noEmit && npm run build && npm test -- --run
 ```
 
-Current numbers: **445 .NET tests passing**, **58 portal tests passing**, all Go
+Current numbers: **449 .NET tests passing**, **58 portal tests passing**, all Go
 packages green, contracts valid, lint clean. `make verify` also builds
 `Agent.Core` for `win-x64` in Release so the Windows P/Invoke surface is
-compiled for the shipped runtime on every gate. The PostgreSQL integration suite
+compiled for the shipped runtime on every gate. The WFP interop tests pin the
+SDK struct layouts and the `FwpmFreeMemory0` pointer ABI. The PostgreSQL integration suite
 (`make integration`) and the RLS fuzz gate (`make rls-fuzz`) also pass against
 a real PostgreSQL 14. `npm audit --omit=dev` and the NuGet vulnerable-package
 scan are clean; the Go scan reports only host-toolchain / pinned-module issues

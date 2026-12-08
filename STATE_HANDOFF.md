@@ -502,13 +502,21 @@ The agent now enforces the network policy for real on Windows.
   holds the P/Invoke into `fwpuclnt.dll` behind `NativeWfpEngine`. The split
   is what makes the ordering, the lockout guard and the rollback testable on
   Linux.
-- **Ordering:** WFP evaluates the filters of a sub-layer in ascending weight
-  and stops at the first terminating action. The planner emits the
-  always-allow control-plane permits at the lowest weights (100…), the policy
-  permits next (1000…) and the default deny highest (65000/65001). The
+- **Ordering:** WFP evaluates filters (and sub-layers) from the **highest**
+  weight to the lowest and stops at the first terminating action. The planner
+  emits the always-allow control-plane and loopback permits at weight 15, the
+  policy permits at 10 and the default deny at 1, all as `FWP_UINT8`. The
   default-deny filters carry **no** conditions: a WFP filter without
   conditions matches every packet at its layer, whereas an address condition
   only matches the addresses its mask selects.
+- **Address byte order:** `FWP_V4_ADDR_AND_MASK` stores the IPv4 address in
+  host order (the dotted-quad read as an ordinary integer). `IPAddress`
+  returns network-order bytes, so `NativeWfpEngine.ToHostOrderV4` reads them
+  big-endian; reading them with `BitConverter` would byte-swap every filter.
+- **Freeing engine memory:** `FwpmFreeMemory0` has the signature
+  `void FwpmFreeMemory0(void **p)`. The interop declares the pointer by
+  reference so WFP frees the returned structure; passing the pointer by value
+  would make it free an address read from the structure's first bytes.
 - **Fail closed:** an allow rule whose destination does not resolve aborts the
   whole plan (`WfpPlanningException`) instead of silently disappearing, and
   the previous policy stays in force. CIDR destinations and literal addresses
@@ -1287,7 +1295,8 @@ plus the process environment would expose every organisation's DEK. The
 - **The violations feed is no longer empty.** The audit ingestion service projects every enforcement event onto `app.violations` in the same transaction as the audit record (Phase 3.8). The event type decides the kind, the new `action` metadata decides whether a row exists at all, and the new `policy_id` metadata names the policy responsible.
 - **The "save → compile → sign → stream" pipeline is wired.** `PUT /v1/admin/policy-rules` validates and stores the rule document and bumps the org policy revision; the device recompiles it on its next stream connection through `rules.Document.CompileForDevice`, and the result is signed with the org's Ed25519 key before delivery. Earlier notes claiming this was still open are stale.
 - **The locked contract hashes match.** `contracts/openapi/admin.yaml` and `contracts/proto/device.proto` both hash to the values recorded above.
-- **The WDAC policy XML is not valid WDAC (confirmed 2026-12-08).** The generator emits a `CIPolicy`/`PolicyRules`/`RuleCollection` document under `http://schemas.microsoft.com/PolicyDesigner/2020/10/CI`. The only schema `ConvertFrom-CIPolicy`/`CiTool` accept is `SiPolicy` under `urn:schemas-microsoft-com:sipolicy` (`%windir%\schemas\CodeIntegrity\cipolicy.xsd`); both the namespace and the document shape are wrong. A rewrite is blocked on signer data: `AppControlAllowSet` carries publisher *names* only, but a valid `<Signer>` needs certificate TBS/publisher data. Do not change the namespace by itself — that would claim `sipolicy` while the body is still invalid.
+- **The WDAC policy XML is not valid WDAC (confirmed 2026-12-08).** The generator emits a `CIPolicy`/`PolicyRules`/`RuleCollection` document under `http://schemas.microsoft.com/PolicyDesigner/2020/10/CI`. The only schema `ConvertFrom-CIPolicy`/`CiTool` accept is `SiPolicy` under `urn:schemas-microsoft-com:sipolicy` (`%windir%\schemas\CodeIntegrity\cipolicy.xsd`); both the namespace and the document shape are wrong. A rewrite is blocked on signer data: `AppControlAllowSet` carries publisher *names* only, but a valid `<Signer>` needs a `CertRoot` (TBS hash) plus `CertPublisher`. Do not change the namespace by itself — that would claim `sipolicy` while the body is still invalid.
+- **WDAC policy signing uses the wrong signature type (confirmed 2026-12-08).** `SignPolicy` calls `Set-AuthenticodeSignature`, which produces a PE Authenticode signature. WDAC `.cip` files are signed as PKCS#7/CMS with content-type OID `1.3.6.1.4.1.311.79.1` (for example `signtool sign /p7 . /p7co 1.3.6.1.4.1.311.79.1 /fd sha256 <file>`). The current call fails on a non-PE `.cip`, so `ApplyPolicy` throws before `CiTool` is reached — a loud failure, not a silent misconfiguration. Fix signing together with the `SiPolicy` rewrite.
 - **WDAC needs the agent's own allow-set before it can enforce.** ADR-002 requires the agent path/runtime to be allowed explicitly; that set is not part of the control-plane policy, so a real deployment has to add it before switching enforcement on. **Implemented** — the planner injects `AppControlAllowSet` into every generated policy and refuses a policy whose deny rules would override it. See the Phase 2C allow-set section.
 - **`application.blocked` is only raised in enforcing mode.** In `Enabled:Audit Mode` nothing is blocked, so reporting a block would be a false audit record.
 
@@ -1316,6 +1325,8 @@ plus the process environment would expose every organisation's DEK. The
 - **Loopback is always permitted at the control-plane tier.** `127.0.0.0/8` and `::1/128` get permit filters at weight 15, so local IPC and health probes never depend on a policy rule.
 - **WFP ordering corrected.** Microsoft's [filter arbitration](https://learn.microsoft.com/en-us/windows/win32/fwp/filter-arbitration) evaluates filters (and sub-layers) from the **highest** weight to the lowest. The previous code said "ascending" and put the default deny at `65000`, so on a real endpoint the deny would have matched before every permit and locked the agent off the control plane. The tiers are now `ControlPlane 15 > Policy 10 > Deny 1`, written as `FWP_UINT8` (the planner works in 1-255; WFP treats weight 0 as "auto"). Tests updated to assert descending order.
 - **`FWPM_SUBLAYER0.Flags` is `UINT32`, not `UINT16`.** The native `Marshal.SizeOf`/`OffsetOf` tests still pin the x64 layout.
+- **`FwpmFreeMemory0` takes the address of the pointer.** The SDK signature is `void FwpmFreeMemory0(void **p)`. The interop had declared a bare `IntPtr` and passed the returned structure pointer, so WFP read the structure's first eight bytes (the `GUID` of the sub-layer key) as a pointer to free. `SubLayerExists` now passes `ref subLayer`, and a reflection test pins the ABI.
+- **IPv4 filter addresses are host order.** `FWP_V4_ADDR_AND_MASK` stores the dotted-quad as an ordinary integer (`10.0.0.1` = `0x0A000001`). `BuildCondition` used `BitConverter.ToUInt32` on network-order bytes, which byte-swaps every literal/CIDR filter on little-endian Windows; `ToHostOrderV4` reads big-endian and is unit-tested.
 - **Helper processes cannot deadlock or hang.** `ProcessRunner` drains stdout/stderr concurrently (`ReadToEndAsync`), waits with a 2-minute deadline, and kills the process tree on expiry. Covered by tests for large-output deadlock, timeout, argument quoting and environment passing.
 - **PowerShell script text is constant.** `ConvertFrom-CIPolicy` and `Set-AuthenticodeSignature` receive paths/thumbprints through per-process environment variables, so no value is concatenated into script. The thumbprint is also validated as 40/64 hex characters.
 - **mTLS pins the configured CA.** `MtlsChannelFactory` uses `X509ChainTrustMode.CustomRootTrust`; a certificate that is system-trusted but not pinned is rejected, and a hostname mismatch is fatal. `DangerousAcceptAnyServerCertificateValidator` is gone from the production path (`AllowInsecure` remains a dev-only escape hatch). Revocation is configurable via `ServerCertificateRevocationMode` (default `NoCheck` for offline endpoints).
