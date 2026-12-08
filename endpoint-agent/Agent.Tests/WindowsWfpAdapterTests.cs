@@ -220,6 +220,35 @@ public sealed class WindowsWfpAdapterTests
     }
 
     [Fact]
+    public void Planner_KeepsEveryResolvedAddressInItsTier()
+    {
+        // A name that resolves to hundreds of addresses must not walk the
+        // weight out of the FWP_UINT8 tier (or overflow 255).
+        var addresses = Enumerable.Range(0, 300)
+            .Select(i => IPAddress.Parse($"10.0.{i / 256}.{i % 256}"))
+            .ToList();
+        var resolver = new StaticResolver(
+            new Dictionary<string, IReadOnlyList<IPAddress>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["cp.example.com"] = [IPAddress.Parse("10.0.0.1")],
+                ["many.example.com"] = addresses,
+            });
+
+        var plan = WfpFilterPlanner.Build(
+            MakePolicy(new NetworkRule("many.example.com", 443, "tcp")),
+            resolver);
+
+        var policyFilters = plan.Filters
+            .Where(f => f.Name.Contains("- policy -", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Equal(300, policyFilters.Count);
+        Assert.All(
+            policyFilters,
+            f => Assert.Equal(WfpFilterPlanner.PolicyWeight, f.Weight));
+    }
+
+    [Fact]
     public void Planner_DenyFiltersMatchEveryPacketAtTheirLayer()
     {
         var policy = MakePolicy(new NetworkRule("github.com", 443, "tcp"));

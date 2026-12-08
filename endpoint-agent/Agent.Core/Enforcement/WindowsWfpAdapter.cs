@@ -83,8 +83,8 @@ public sealed record WfpFilterSpec(
 
 /// <summary>The complete filter set for one policy.</summary>
 /// <param name="Filters">
-/// The filters in evaluation order: control-plane permits, then policy
-/// permits, then the default deny.
+/// The filters in evaluation order: control-plane and loopback permits, then
+/// policy permits, then the default deny.
 /// </param>
 public sealed record WfpFilterPlan(IReadOnlyList<WfpFilterSpec> Filters);
 
@@ -399,6 +399,9 @@ public static class WfpFilterPlanner
 
         foreach (var address in addresses)
         {
+            // Every address of a host stays in the same tier. The weights are
+            // FWP_UINT8, so incrementing per address could leave the tier (or
+            // overflow 255) for a name that resolves to many addresses.
             filters.Add(BuildFilter(
                 address,
                 prefixLength: null,
@@ -409,7 +412,6 @@ public static class WfpFilterPlanner
                 tag,
                 trimmed,
                 description));
-            weight++;
         }
 
         return filters;
