@@ -62,7 +62,7 @@ all: verify
 
 # --- Core gates -------------------------------------------------------------
 
-verify: test csharp agent-test lint
+verify: test csharp agent-test agent-build-win lint
 	@printf '\nAll verification gates passed.\n'
 
 test: contracts pki-test
@@ -79,6 +79,14 @@ csharp:
 
 agent-build:
 	$(DOTNET) build "$(ROOT)/endpoint-agent/EndpointAgent.sln" -warnaserror
+
+# Every change under endpoint-agent/ must compile for the shipped runtime, not
+# only for the Linux development host. Agent.Core owns the Windows P/Invoke
+# surface (WFP, CiTool, NCrypt, TBS), so a win-x64 Release build is the gate.
+# The Marshal.SizeOf/OffsetOf tests in Agent.Tests pin the native layouts.
+agent-build-win:
+	$(DOTNET) build "$(ROOT)/endpoint-agent/Agent.Core/Agent.Core.csproj" \
+	  -c Release -r win-x64 --nologo -warnaserror
 
 # CHUNK-2.1 acceptance gate: the TPM simulator proves that private keys cannot
 # be exported and that an older NV version_epoch is rejected.

@@ -262,7 +262,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 ## 5. How to check any of this yourself
 
 ```sh
-make verify            # Go build/vet/test + .NET build/test + golangci-lint
+make verify            # Go build/vet/test + .NET build/test + win-x64 build + lint
 make contracts-lint    # OpenAPI + Protobuf validity
 make vulncheck         # govulncheck + npm audit + NuGet advisories
 make integration       # PostgreSQL integration tests
@@ -279,8 +279,10 @@ docker compose up --build   # full local stack: http://localhost:3000
 cd admin-portal && npx tsc -b --noEmit && npm run build && npm test -- --run
 ```
 
-Current numbers: **434 .NET tests passing**, **58 portal tests passing**, all Go
-packages green, contracts valid, lint clean. The PostgreSQL integration suite
+Current numbers: **445 .NET tests passing**, **58 portal tests passing**, all Go
+packages green, contracts valid, lint clean. `make verify` also builds
+`Agent.Core` for `win-x64` in Release so the Windows P/Invoke surface is
+compiled for the shipped runtime on every gate. The PostgreSQL integration suite
 (`make integration`) and the RLS fuzz gate (`make rls-fuzz`) also pass against
 a real PostgreSQL 14. `npm audit --omit=dev` and the NuGet vulnerable-package
 scan are clean; the Go scan reports only host-toolchain / pinned-module issues
