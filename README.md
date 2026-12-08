@@ -47,11 +47,48 @@ scripts/          Contract generation, verification, Windows publish
 ## Verify everything
 
 ```sh
-make verify     # Go vet + tests, contracts, C# build, 82 .NET tests, lint
+make verify     # Go vet + tests, contracts, C# build, 431 .NET tests, lint
 ```
 
 Other gates: `make integration` (PostgreSQL), `make rls-fuzz`,
-`make gateway-test`, `make admin-test`, `make agent-publish`.
+`make gateway-test`, `make admin-test`, `make agent-publish`, `make vulncheck`
+(Go `govulncheck` + npm + NuGet advisories).
+
+## Run the whole stack with Docker
+
+The fastest way to see the product end to end. It brings up PostgreSQL, the Go
+gRPC control plane, the admin REST API, and the React console (served by Nginx,
+which proxies `/v1/admin` to the API).
+
+```sh
+docker compose up --build
+```
+
+Then open **http://localhost:3000**. The stack seeds a demo organisation and
+runs the admin API in a clearly gated development mode, so the console loads
+without an OIDC provider or the Envoy gateway.
+
+| Service | URL / port |
+| --- | --- |
+| Admin console | http://localhost:3000 |
+| Admin API | http://localhost:8080 (`/healthz`, `/v1/admin/...`) |
+| gRPC control plane | `localhost:50051` |
+| PostgreSQL | `localhost:5432` |
+
+> **Local/evaluation only.** This stack uses the PostgreSQL superuser,
+> `-allow-insecure` (no device mTLS), an in-memory DEK key, and
+> `-dev-insecure` (the admin API trusts one organisation instead of the
+> gateway assertion). These options weaken the security model and must never be
+> used in production — see [`SECURITY.md`](SECURITY.md). The production path is
+> the Envoy gateway plus the Helm chart under `deploy/helm`.
+
+The images are built from the repository root because the Go module has local
+`replace` directives. To rebuild just one service:
+
+```sh
+docker compose build control-plane   # Go binaries (server, admin, authz)
+docker compose build admin-portal    # SPA + Nginx
+```
 
 ## Run the control plane
 
@@ -61,7 +98,10 @@ go run ./cmd/server -migrate -db-user postgres -db-password postgres \
   -db-name endpoint_security -migrations-dir ./migrations
 go run ./cmd/server -db-user postgres -db-password postgres \
   -db-name endpoint_security -allow-insecure -allow-superuser
-go run ./cmd/admin -db-user postgres -db-password postgres
+# Admin API without the gateway: local development only.
+go run ./cmd/admin -db-user postgres -db-password postgres \
+  -allow-superuser -dev-insecure \
+  -dev-org-id 00000000-0000-0000-0000-000000000001
 ```
 
 See [`control-plane/README.md`](control-plane/README.md) for the non-superuser

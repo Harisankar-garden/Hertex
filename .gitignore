@@ -7,11 +7,24 @@ node_modules/
 npm-debug.log*
 control-plane/keys/
 control-plane/control-plane
+control-plane/admin
+control-plane/server
+control-plane/authz
 control-plane/**/*.test
 control-plane/coverage.out
 coverage.out
 *.coverprofile
 *.log
+
+# Local runtime/scratch files (never commit)
+run.txt
+nohup.out
+*.out
+*.pid
+dev.log
+mock.log
+agent-heartbeat.json
+agent-integrity.json
 
 # Admin portal build output
 admin-portal/dist/

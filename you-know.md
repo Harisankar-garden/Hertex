@@ -1,8 +1,9 @@
 # you-know.md — What This Project Is, What It Does, What Is Done, What Is Next
 
-> Written 2026-12-02. Every claim below was checked against the code in this
-> repository, not copied from a plan document. Where something is implemented but
-> **not proven on real hardware**, it says so explicitly.
+> Written 2026-12-02, last verified 2026-12-08. Every claim below was checked
+> against the code in this repository, not copied from a plan document. Where
+> something is implemented but **not proven on real hardware**, it says so
+> explicitly.
 
 ---
 
@@ -149,6 +150,8 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | Windows Event Log source registration | `deploy/windows/install-agent.ps1` | Done, VM proof pending |
 | CI: Go + .NET + portal build, plus a `windows-latest` agent job | `.github/workflows` | Done |
 | External KMS/HSM | `internal/envelope/awskms.go` | AWS KMS done; PKCS#11/HSM remains |
+| Local container stack (Postgres + control plane + admin API + portal) | `docker-compose.yml`, `control-plane/Dockerfile`, `admin-portal/Dockerfile` | Done — `docker compose up --build` verified end to end |
+| Admin API local mode (`-dev-insecure`) mirrors the server's `-allow-insecure` | `cmd/admin/main.go` | Done — refuses to combine with real assertion auth and logs a warning |
 | S3 Object Lock as the real WORM sink | `internal/anchor/s3.go` | Done — COMPLIANCE retention, content-MD5, read-before-write; verified against VersityGW's Object Lock implementation |
 | External SIEM export (CEF / NDJSON over HTTPS) | `internal/anchor/siem.go`, `internal/audit/siem.go` | Done — best-effort mirror after PostgreSQL commit, never fails the audit write |
 
@@ -182,6 +185,8 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 20 | **Kafka event-bus adapter** — `Broker` contract, per-org topic namespace (`<prefix>.<org-id>.<topic>`), explicit topic creation with leader-visibility wait, retrying publish, and fan-out subscriptions; the in-memory bus keeps the same ACL contract | 10 unit tests + 2 opt-in tests against a real broker (`make kafka-integration`) | this branch |
 | 21 | **Hierarchical policy targeting** — a stored policy assigned to a parent group reaches every descendant, and `CompiledForDevice` inherits the nearest ancestor rule set instead of skipping to the org default; an empty group now matches only org-wide assignments | 2 unit tests + 2 PostgreSQL integration tests (`make integration`) | this branch |
 | 22 | **AWS KMS envelope adapter** — `-kms-backend=aws` wraps every per-org DEK with a symmetric KMS key; the `org_id` encryption context binds a blob to its tenant, and the wrapped form is version-tagged so a local blob is never sent to KMS | 6 unit tests + 2 opt-in tests against a real KMS API (`make kms-integration`, LocalStack) | this branch |
+| 23 | **Working container stack** — `docker compose up --build` brings up PostgreSQL, migrations, the demo seed, the gRPC control plane, the admin HTTP API, and the Nginx-served portal; `/v1/admin` is proxied from the portal to the API | `docker compose build`/`up` verified; `curl` checks for `/healthz`, `/v1/admin/session`, and the portal proxy all return 200 | this branch |
+| 24 | **Dependency vulnerability scan** — `make vulncheck` runs govulncheck, `npm audit`, and NuGet; the portal and NuGet findings were fixed (react-router 7.18.7, SQLitePCLRaw 2.1.14) | 0 production npm advisories, 0 vulnerable NuGet packages; Go findings documented as host-toolchain/module-pin items | this branch |
 
 ### 3.2 Implemented but **not proven on real Windows hardware** (needs a Windows VM)
 
@@ -251,6 +256,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 ```sh
 make verify            # Go build/vet/test + .NET build/test + golangci-lint
 make contracts-lint    # OpenAPI + Protobuf validity
+make vulncheck         # govulncheck + npm audit + NuGet advisories
 make integration       # PostgreSQL integration tests
 make s3-integration    # S3 Object Lock tests (TEST_S3_ENDPOINT required)
 make kafka-integration # event-bus tests (TEST_KAFKA_BROKERS required)
@@ -260,13 +266,17 @@ make gateway-test      # Envoy / ext_authz tests
 make admin-test        # admin API tests
 make agent-publish     # self-contained win-x64 payload
 
+docker compose up --build   # full local stack: http://localhost:3000
+
 cd admin-portal && npx tsc -b --noEmit && npm run build && npm test -- --run
 ```
 
 Current numbers: **431 .NET tests passing**, **51 portal tests passing**, all Go
 packages green, contracts valid, lint clean. The PostgreSQL integration suite
 (`make integration`) and the RLS fuzz gate (`make rls-fuzz`) also pass against
-a real PostgreSQL 14.
+a real PostgreSQL 14. `npm audit --omit=dev` and the NuGet vulnerable-package
+scan are clean; the Go scan reports only host-toolchain / pinned-module issues
+(see `SECURITY.md`).
 
 ---
 
@@ -274,7 +284,8 @@ a real PostgreSQL 14.
 
 | File | What it tells you |
 |---|---|
-| `README.md` | How to run everything |
+| `README.md` | How to run everything (including `docker compose up --build`) |
+| `SECURITY.md` | Security model, development-only flags, reporting, vulnerability status |
 | `ARCHITECTURE.md` | Component map, known stubs |
 | `Project Core.md` | Canonical problem statement and threat model |
 | `AGENT_TODO.md` | The agent-side tracker, phase by phase |

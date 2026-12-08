@@ -6,6 +6,45 @@
 - **Next Active Chunk:** Phases 2A, 2B and 2C are implemented. Everything that is left is Windows/hardware-gated: the real WFP / WDAC / USB enforcement paths, Phase 3.3's proof that a real block produces `usb.storage_detected` and `application.blocked`, Phase 4.5 on a TPM-equipped VM, and the Phase 8.5 Windows-VM end-to-end run.
 - **Assigned Role for Next Chunk:** unassigned
 
+## Productionisation: Container Stack, Dependency Scan, Repository Cleanup
+
+This chunk closed the non-Windows, non-hardware work needed before the project
+is handed to a Windows VM.
+
+- **Container stack:** `docker-compose.yml` now brings up PostgreSQL 15, a
+  one-shot migration job, a demo-organisation seed, the gRPC control plane, the
+  admin HTTP API, and the built portal behind Nginx. `control-plane/Dockerfile`
+  is a multi-stage build from the repository root (required by the module's
+  local `replace` directives) that compiles `server`, `admin` and `authz` with a
+  current Go toolchain and runs them on Alpine. `admin-portal/Dockerfile` builds
+  the Vite bundle and serves it with an `nginx.conf` that proxies `/v1/admin`
+  to the API. Verified with `docker compose up --build` plus HTTP checks for
+  `/healthz`, `/v1/admin/session`, the portal, and the portal→API proxy.
+- **Admin API local mode:** `cmd/admin` gained `-dev-insecure`, `-dev-org-id`
+  and `-dev-role`, mirroring the server's `-allow-insecure`. It refuses to
+  combine with `-assertion-public-key-file` and logs a warning at startup. A
+  unit test covers both the 503 (no verifier, no dev mode) and the 200 (dev
+  mode) paths. This is what lets the container stack show real data without the
+  OIDC/Envoy gateway.
+- **Dependency scan:** `make vulncheck` runs Go `govulncheck`, `npm audit`, and
+  the NuGet vulnerable-package scan. Fixed: `react-router-dom` upgraded to
+  7.18.7 (0 production advisories) and `SQLitePCLRaw.bundle_e_sqlite3` pinned to
+  2.1.14 (0 vulnerable NuGet packages). The remaining Go findings are in the Go
+  1.18 host standard library and two modules pinned by `go.mod`; the container
+  build uses Go 1.27, and `SECURITY.md` documents the separate toolchain bump
+  needed to clear the host findings.
+- **Repository hygiene:** removed the broken root `Dockerfile`, the unused
+  env-var-based `control-plane/scripts/` entrypoints, `dev.log`, `mock.log` and
+  `run.txt`; `.gitignore` now covers `run.txt`, `nohup.out`, `*.out`, `*.pid`
+  and the agent heartbeat/integrity files. Added `LICENSE` (MIT) and
+  `SECURITY.md`. `README.md`, `ARCHITECTURE.md` and `you-know.md` were refreshed
+  with the container instructions, the current 431-test count, and the
+  dependency-scan status.
+- **Still gated on Windows hardware:** the full Phase 8.5 sweep (install →
+  enroll → policy → real block → audit row → revoke), the real WFP/USB/WDAC
+  paths, TPM 4.5, installer/service/Event Log/signing checks, and the tray/UI
+  behaviour. PKCS#11/HSM and a real WebAuthn IdP remain vendor-dependent.
+
 ## Phase 6.2: Policy Distribution from the Editable Rules
 
 The rules an administrator edits now actually reach the endpoint.

@@ -26,7 +26,7 @@ component does, how the pieces connect, and which commands prove they work.
                     └────────────────┬────────────────┘
                                      │  RLS-scoped transactions
                     ┌────────────────▼────────────────┐
-                    │  PostgreSQL (migrations 0001-5) │
+                    │  PostgreSQL (migrations 0001-11) │
                     └─────────────────────────────────┘
 
    Windows endpoint ──► Agent.Service.exe ──mTLS──► cmd/server
@@ -119,6 +119,8 @@ scope bar. Saving a group document makes it independent.
 | `endpoint-agent/` | .NET 8 Windows agent solution. |
 | `admin-portal/` | React 18 + TypeScript admin console. |
 | `deploy/` | Envoy config, Helm chart, Terraform, Windows installer, DR runbook. |
+| `deploy/docker/` | Development seed SQL for the container stack. |
+| `docker-compose.yml` | Local evaluation stack: PostgreSQL, control plane, admin API, and portal. |
 | `scripts/` | Contract generation, tool install, verification, Windows publish. |
 | `adr/` | Architecture decision records. |
 | `STATE_HANDOFF.md` | Chunk-by-chunk implementation log and locked-artifact hashes. |
@@ -235,12 +237,36 @@ without PostgreSQL; tokens `admin`, `operator`, and `viewer` map to roles.
 | `helm/` | Kubernetes chart for the control plane. |
 | `terraform/` | Managed PostgreSQL, KMS, object-lock bucket. |
 | `windows/` | Inno Setup installer, install/uninstall PowerShell, packaging docs. |
+| `docker/` | Seed SQL for the local container stack. |
 | `DR_RUNBOOK.md` | Backup/restore, RTO/RPO, failover procedure. |
+
+### Container stack (`docker-compose.yml`)
+
+For local evaluation, `docker compose up --build` builds and runs:
+
+| Service | Build / image | Purpose |
+|---|---|---|
+| `postgres` | `postgres:15-alpine` | Database. |
+| `migrate` | `control-plane/Dockerfile` | One-shot goose migrations. |
+| `seed` | `postgres:15-alpine` | Inserts the demo organisation. |
+| `control-plane` | `control-plane/Dockerfile` | gRPC `cmd/server` on `:50051`. |
+| `admin-api` | `control-plane/Dockerfile` (entrypoint `admin`) | HTTP admin API on `:8080`. |
+| `admin-portal` | `admin-portal/Dockerfile` | Built SPA served by Nginx on `:3000`; proxies `/v1/admin`. |
+
+`control-plane/Dockerfile` is a multi-stage build: it compiles `server`, `admin`
+and `authz` with a current Go toolchain and runs them on Alpine (so the
+binaries get a patched standard library even though `go.mod` still declares
+`go 1.18`). The build context is the repository root because the Go module has
+local `replace` directives for `pkix` and the generated contracts.
+
+The stack is **not** a production deployment: it uses the PostgreSQL
+superuser, disables device mTLS, generates an ephemeral DEK key, and runs the
+admin API with `-dev-insecure`. See `SECURITY.md`.
 
 ## Verification gates
 
 ```sh
-make verify          # Go vet+tests, contract build, C# build, 82 .NET tests, lint
+make verify          # Go vet+tests, contract build, C# build, 431 .NET tests, lint
 make gateway-test    # ext_authz + gateway middleware (-race)
 make admin-test      # admin API routes, assertions, RBAC, inventory
 make integration     # PostgreSQL integration tests (needs TEST_*_DATABASE_URL)
