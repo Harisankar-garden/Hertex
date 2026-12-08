@@ -264,6 +264,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 ```sh
 make verify            # Go build/vet/test + .NET build/test + win-x64 build + lint
 make contracts-lint    # OpenAPI + Protobuf validity
+make contracts-validate # full pipeline: sync check, regen idempotency, lint, builds
 make vulncheck         # govulncheck + npm audit + NuGet advisories
 make integration       # PostgreSQL integration tests
 make s3-integration    # S3 Object Lock tests (TEST_S3_ENDPOINT required)

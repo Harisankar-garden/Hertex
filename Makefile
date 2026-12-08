@@ -110,6 +110,12 @@ lint:
 	fi
 	(cd "$(ROOT)/control-plane" && "$(GOLANGCI_LINT)" run ./...)
 
+# Full contract pipeline required by the refactoring rules before any change to
+# contracts/proto or contracts/openapi. It also proves the endpoint-agent copy
+# is byte-identical and that regeneration is idempotent.
+contracts-validate:
+	bash "$(ROOT)/scripts/validate-contracts.sh"
+
 # --- Optional contract gate -------------------------------------------------
 
 # Protobuf lint requires a root buf.yaml (added by the contracts chunk); both
