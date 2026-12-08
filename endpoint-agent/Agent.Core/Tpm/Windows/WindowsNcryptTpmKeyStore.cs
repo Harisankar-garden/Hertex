@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using EndpointAgent.Core.Tpm;
@@ -236,21 +237,22 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
         string propertyName,
         uint value)
     {
-        var buffer = Marshal.AllocHGlobal(sizeof(uint));
+        var buffer = new byte[sizeof(uint)];
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer, value);
+        var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         try
         {
-            Marshal.WriteInt32(buffer, unchecked((int)value));
             return NCryptSetProperty(
                 key,
                 propertyName,
-                buffer,
-                sizeof(uint),
+                handle.AddrOfPinnedObject(),
+                (uint)buffer.Length,
                 0);
         }
         finally
         {
-            ClearUnmanaged(buffer, sizeof(uint));
-            Marshal.FreeHGlobal(buffer);
+            CryptographicOperations.ZeroMemory(buffer);
+            handle.Free();
         }
     }
 
@@ -277,13 +279,14 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
             throw NativeFailure($"NCrypt returned an invalid size for property '{propertyName}'.");
         }
 
-        var buffer = Marshal.AllocHGlobal((int)requiredSize);
+        var buffer = new byte[(int)requiredSize];
+        var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         try
         {
             status = NCryptGetProperty(
                 key,
                 propertyName,
-                buffer,
+                handle.AddrOfPinnedObject(),
                 requiredSize,
                 out var actualSize,
                 0);
@@ -300,15 +303,15 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
             }
 
             var bytes = new byte[(int)actualSize];
-            Marshal.Copy(buffer, bytes, 0, bytes.Length);
+            Buffer.BlockCopy(buffer, 0, bytes, 0, bytes.Length);
             var text = Encoding.Unicode.GetString(bytes);
             var terminator = text.IndexOf('\0', StringComparison.Ordinal);
             return terminator >= 0 ? text[..terminator] : text;
         }
         finally
         {
-            ClearUnmanaged(buffer, (int)requiredSize);
-            Marshal.FreeHGlobal(buffer);
+            CryptographicOperations.ZeroMemory(buffer);
+            handle.Free();
         }
     }
 
@@ -334,14 +337,15 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
             throw NativeFailure("NCrypt returned an invalid ECC public blob size.");
         }
 
-        var buffer = Marshal.AllocHGlobal((int)requiredSize);
+        var buffer = new byte[(int)requiredSize];
+        var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         try
         {
             status = NCryptExportKey(
                 key,
                 IntPtr.Zero,
                 EccPublicBlobType,
-                buffer,
+                handle.AddrOfPinnedObject(),
                 requiredSize,
                 SilentFlag,
                 out var actualSize);
@@ -358,13 +362,13 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
             }
 
             var publicBlob = new byte[(int)actualSize];
-            Marshal.Copy(buffer, publicBlob, 0, publicBlob.Length);
+            Buffer.BlockCopy(buffer, 0, publicBlob, 0, publicBlob.Length);
             return ConvertEccPublicBlobToSubjectPublicKeyInfo(publicBlob);
         }
         finally
         {
-            ClearUnmanaged(buffer, (int)requiredSize);
-            Marshal.FreeHGlobal(buffer);
+            CryptographicOperations.ZeroMemory(buffer);
+            handle.Free();
         }
     }
 
@@ -408,14 +412,6 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
             P256CoordinateSize);
 
         return subjectPublicKeyInfo;
-    }
-
-    private static void ClearUnmanaged(IntPtr buffer, int length)
-    {
-        for (var index = 0; index < length; index++)
-        {
-            Marshal.WriteByte(buffer, index, 0);
-        }
     }
 
     private static TpmException NativeFailure(string message)

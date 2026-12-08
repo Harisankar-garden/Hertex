@@ -575,19 +575,24 @@ public sealed class TbsTpmClient : ITbsTpmClient
 
     private static byte[] SubmitCommand(SafeTbsContextHandle context, byte[] command)
     {
-        var input = Marshal.AllocHGlobal(command.Length);
-        var sizingProbe = Marshal.AllocHGlobal(1);
+        // Buffers are managed arrays pinned for the native call. There is no
+        // unmanaged allocation to leak, and the pinned arrays are zeroed even
+        // when TBS fails, so command secrets do not linger in the heap.
+        var input = (byte[])command.Clone();
+        var sizingProbe = new byte[1];
+        var inputHandle = GCHandle.Alloc(input, GCHandleType.Pinned);
+        var probeHandle = GCHandle.Alloc(sizingProbe, GCHandleType.Pinned);
         try
         {
-            Marshal.Copy(command, 0, input, command.Length);
+            var inputPointer = inputHandle.AddrOfPinnedObject();
             var requiredSize = 0U;
             var status = Tbsip_Submit_Command(
                 context,
                 TbsLocalityZero,
                 TbsCommandPriorityNormal,
-                input,
-                checked((uint)command.Length),
-                sizingProbe,
+                inputPointer,
+                checked((uint)input.Length),
+                probeHandle.AddrOfPinnedObject(),
                 ref requiredSize);
 
             if (status != 0 && status != TbsErrorInsufficientBuffer)
@@ -605,7 +610,8 @@ public sealed class TbsTpmClient : ITbsTpmClient
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 var allocatedSize = requiredSize;
-                var output = Marshal.AllocHGlobal((int)allocatedSize);
+                var output = new byte[(int)allocatedSize];
+                var outputHandle = GCHandle.Alloc(output, GCHandleType.Pinned);
                 try
                 {
                     var outputSize = allocatedSize;
@@ -613,9 +619,9 @@ public sealed class TbsTpmClient : ITbsTpmClient
                         context,
                         TbsLocalityZero,
                         TbsCommandPriorityNormal,
-                        input,
-                        checked((uint)command.Length),
-                        output,
+                        inputPointer,
+                        checked((uint)input.Length),
+                        outputHandle.AddrOfPinnedObject(),
                         ref outputSize);
 
                     if (status == TbsErrorInsufficientBuffer)
@@ -642,13 +648,13 @@ public sealed class TbsTpmClient : ITbsTpmClient
                     }
 
                     var response = new byte[(int)outputSize];
-                    Marshal.Copy(output, response, 0, response.Length);
+                    Buffer.BlockCopy(output, 0, response, 0, response.Length);
                     return response;
                 }
                 finally
                 {
-                    ClearUnmanaged(output, (int)allocatedSize);
-                    Marshal.FreeHGlobal(output);
+                    CryptographicOperations.ZeroMemory(output);
+                    outputHandle.Free();
                 }
             }
 
@@ -656,10 +662,9 @@ public sealed class TbsTpmClient : ITbsTpmClient
         }
         finally
         {
-            ClearUnmanaged(input, command.Length);
-            ClearUnmanaged(sizingProbe, 1);
-            Marshal.FreeHGlobal(input);
-            Marshal.FreeHGlobal(sizingProbe);
+            CryptographicOperations.ZeroMemory(input);
+            inputHandle.Free();
+            probeHandle.Free();
         }
     }
 
@@ -748,14 +753,6 @@ public sealed class TbsTpmClient : ITbsTpmClient
         if (buffer is not null)
         {
             CryptographicOperations.ZeroMemory(buffer);
-        }
-    }
-
-    private static void ClearUnmanaged(IntPtr buffer, int length)
-    {
-        for (var index = 0; index < length; index++)
-        {
-            Marshal.WriteByte(buffer, index, 0);
         }
     }
 
