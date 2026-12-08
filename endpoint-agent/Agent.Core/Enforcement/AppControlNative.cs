@@ -60,6 +60,7 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
 {
     private readonly string? _signingCertificateThumbprint;
     private readonly string _policyDirectory;
+    private readonly string? _timestampServer;
 
     /// <summary>
     /// Creates the engine.
@@ -73,14 +74,40 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
     /// The directory the compiled policies are written to. Defaults to
     /// <c>%ProgramData%\HertexAgent\wdac</c>.
     /// </param>
+    /// <param name="timestampServer">
+    /// The RFC 3161 timestamp server used when signing. When null, the
+    /// <c>HERTEX_WDAC_TIMESTAMP_SERVER</c> environment variable is used; if
+    /// that is unset the default URL applies, and if it is set to an empty
+    /// string timestamping is disabled so an air-gapped endpoint can sign
+    /// offline.
+    /// </param>
     public NativeAppControlEngine(
         string? signingCertificateThumbprint = null,
-        string? policyDirectory = null)
+        string? policyDirectory = null,
+        string? timestampServer = null)
     {
         _signingCertificateThumbprint = signingCertificateThumbprint;
         _policyDirectory = string.IsNullOrWhiteSpace(policyDirectory)
             ? DefaultPolicyDirectory()
             : policyDirectory!;
+        _timestampServer = timestampServer ?? ConfiguredTimestampServer();
+    }
+
+    /// <summary>
+    /// Resolves the timestamp server without requiring network access.
+    /// An explicitly empty <c>HERTEX_WDAC_TIMESTAMP_SERVER</c> disables
+    /// timestamping, which is what an air-gapped endpoint needs.
+    /// </summary>
+    private static string? ConfiguredTimestampServer()
+    {
+        var configured = Environment.GetEnvironmentVariable("HERTEX_WDAC_TIMESTAMP_SERVER");
+        if (configured is null)
+        {
+            return AppControlNative.TimestampServer;
+        }
+
+        var trimmed = configured.Trim();
+        return trimmed.Length == 0 ? null : trimmed;
     }
 
     /// <inheritdoc />
@@ -250,23 +277,30 @@ internal sealed class NativeAppControlEngine : IAppControlEngine
 
         // Constant script, data passed through the environment. The certificate
         // path is built at run time from a validated hexadecimal thumbprint.
-        const string script =
+        // Timestamping is omitted entirely when it is disabled, so an
+        // air-gapped endpoint never waits on an unreachable server.
+        var timestamp = _timestampServer;
+        var script =
             "$ErrorActionPreference = 'Stop'; " +
             "$cert = Get-ChildItem -Path ('Cert:\\LocalMachine\\My\\' + $env:HERTEX_WDAC_THUMBPRINT); " +
             "if (-not $cert) { throw 'The policy signing certificate was not found in the local machine store.' }; " +
             "$signature = Set-AuthenticodeSignature -FilePath $env:HERTEX_WDAC_BINARY -Certificate $cert " +
-            "-HashAlgorithm SHA256 -TimestampServer $env:HERTEX_WDAC_TIMESTAMP; " +
+            "-HashAlgorithm SHA256" +
+            (timestamp is null ? string.Empty : " -TimestampServer $env:HERTEX_WDAC_TIMESTAMP") +
+            "; " +
             "if ($signature.Status -ne 'Valid') { throw ('The policy could not be signed: ' + $signature.StatusMessage) }";
 
-        RunPowerShellOrThrow(
-            script,
-            "the policy could not be signed",
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["HERTEX_WDAC_THUMBPRINT"] = thumbprint,
-                ["HERTEX_WDAC_BINARY"] = binaryPath,
-                ["HERTEX_WDAC_TIMESTAMP"] = AppControlNative.TimestampServer,
-            });
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["HERTEX_WDAC_THUMBPRINT"] = thumbprint,
+            ["HERTEX_WDAC_BINARY"] = binaryPath,
+        };
+        if (timestamp is not null)
+        {
+            environment["HERTEX_WDAC_TIMESTAMP"] = timestamp;
+        }
+
+        RunPowerShellOrThrow(script, "the policy could not be signed", environment);
     }
 
     /// <summary>
