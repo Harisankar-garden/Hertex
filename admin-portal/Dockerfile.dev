@@ -1,0 +1,17 @@
+# -------------------------------------------------
+# admin-portal — Development mode (hot reload)
+# Use with docker compose. Mounts source code for live edits.
+# -------------------------------------------------
+
+FROM node:20-alpine
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm ci
+
+COPY . .
+
+EXPOSE 3000
+
+# Vite dev server, binds to all interfaces inside container
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

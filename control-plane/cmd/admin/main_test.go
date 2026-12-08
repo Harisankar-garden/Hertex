@@ -97,6 +97,32 @@ func TestAuditDeleteReturnsForbiddenJSON(t *testing.T) {
 	}
 }
 
+func TestDevInsecureAssertion(t *testing.T) {
+	handler := newHandler(nil, nil, nil)
+
+	// Without a verifier and without -dev-insecure, protected routes are
+	// unavailable rather than silently trusted.
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/session", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("without dev mode: status = %d, want 503", response.Code)
+	}
+
+	devAssertion = &gateway.Assertion{OrgID: adminTestOrg, Role: gateway.RoleAdmin, Route: "/"}
+	defer func() { devAssertion = nil }()
+
+	request = httptest.NewRequest(http.MethodGet, "/v1/admin/session", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("dev mode: status = %d, want 200 (body: %s)", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), adminTestOrg) {
+		t.Fatalf("dev session body is missing the org: %s", response.Body.String())
+	}
+}
+
 func TestAdminHealthHandler(t *testing.T) {
 	handler := newHandler(nil, nil, nil)
 	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)

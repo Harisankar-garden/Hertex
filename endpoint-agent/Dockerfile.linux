@@ -1,0 +1,42 @@
+# -------------------------------------------------
+# endpoint-agent — Linux CI build container (.NET 8)
+#
+# NOTE: The actual endpoint agent runs on Windows (TPM, WFP, WDAC, Windows
+# App Control). It CANNOT run natively inside a Linux container.
+#
+# This Dockerfile compiles and tests the solution on Linux CI, producing
+# Windows .exe artifacts that are shipped to endpoint machines.
+# -------------------------------------------------
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS builder
+WORKDIR /src
+
+# Copy solution and project files first (restore cache layer)
+COPY EndpointAgent.sln ./
+COPY Contracts/Contracts.csproj ./Contracts/
+COPY Agent.Core/Agent.Core.csproj ./Agent.Core/
+COPY Agent.Service/Agent.Service.csproj ./Agent.Service/
+COPY Agent.Watchdog/Agent.Watchdog.csproj ./Agent.Watchdog/
+COPY Agent.UI/Agent.UI.csproj ./Agent.UI/
+COPY Agent.Tests/Agent.Tests.csproj ./Agent.Tests/
+
+RUN dotnet restore EndpointAgent.sln
+
+# Copy source
+COPY . .
+
+# Build Windows-targeting artifacts (publish to /out)
+# Agent.UI targets net8.0-windows and still compiles on Linux via
+# EnableWindowsTargeting=true (set in its csproj)
+RUN dotnet publish EndpointAgent.sln -c Release -r win-x64 --self-contained false -o /out
+
+# STAGE 2: Test runner (same image, run tests)
+FROM builder AS tester
+WORKDIR /src
+RUN dotnet test EndpointAgent.sln -c Release --no-restore --logger trx --results-directory /test-results
+
+# Expose test results
+VOLUME /test-results
+
+# Default: build
+CMD ["dotnet", "publish", "EndpointAgent.sln", "-c", "Release", "-r", "win-x64", "--self-contained", "false", "-o", "/out"]

@@ -1,0 +1,19 @@
+# Build context for control-plane/Dockerfile is the repository root, so these
+# paths are excluded to keep the image build small and reproducible.
+.git
+.gitignore
+**/*.test
+**/coverage.out
+control-plane/keys
+control-plane/.env
+control-plane/.env.*
+admin-portal
+endpoint-agent
+deploy
+dist
+.tmp
+.bin
+node_modules
+*.log
+run.txt
+nohup.out

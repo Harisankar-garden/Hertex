@@ -1,0 +1,152 @@
+# -------------------------------------------------
+# endpoint-security-platform — containerised stack
+#
+#   docker compose up --build
+#
+# Services:
+#   postgres       PostgreSQL 15
+#   migrate        one-shot: applies goose migrations, then exits
+#   seed           one-shot: inserts the demo organisation
+#   control-plane  gRPC server (device channel) on :50051
+#   admin-api      HTTP admin API on :8080
+#   admin-portal   Nginx serving the built SPA on http://localhost:3000
+#
+# This stack is for LOCAL DEVELOPMENT / evaluation. It deliberately uses the
+# superuser DB role, -allow-insecure (no device mTLS), -allow-ephemeral-kms
+# (in-memory DEK key) and -dev-insecure (the admin API trusts one org instead
+# of the OIDC/Envoy gateway assertion). NONE of that is acceptable in
+# production — see SECURITY.md and the Helm chart under deploy/helm.
+#
+# The Go binaries take CLI flags (not environment variables), which is why the
+# flags are spelled out per service.
+# -------------------------------------------------
+
+x-control-plane-build: &control-plane-build
+  image: esp/control-plane:local
+  build:
+    context: .
+    dockerfile: control-plane/Dockerfile
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: endpoint_security
+    ports:
+      - "5432:5432"
+    volumes:
+      - esp_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d endpoint_security"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *control-plane-build
+    entrypoint: ["/usr/local/bin/server"]
+    command:
+      - "-migrate"
+      - "-migrations-dir=/app/migrations"
+      - "-db-host=postgres"
+      - "-db-port=5432"
+      - "-db-user=postgres"
+      - "-db-password=postgres"
+      - "-db-name=endpoint_security"
+      - "-db-sslmode=disable"
+      - "-allow-superuser"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  seed:
+    image: postgres:15-alpine
+    environment:
+      PGPASSWORD: postgres
+    volumes:
+      - ./deploy/docker/seed-dev.sql:/seed.sql:ro
+    command:
+      - "psql"
+      - "--host=postgres"
+      - "--username=postgres"
+      - "--dbname=endpoint_security"
+      - "--set=ON_ERROR_STOP=1"
+      - "--file=/seed.sql"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  control-plane:
+    <<: *control-plane-build
+    command:
+      - "-grpc-port=50051"
+      - "-run-migrations=false"
+      - "-allow-insecure"
+      - "-allow-superuser"
+      - "-allow-ephemeral-kms"
+      - "-enable-reflection"
+      - "-pki-backend=software"
+      - "-hsm-key-dir=/app/keys"
+      - "-db-host=postgres"
+      - "-db-port=5432"
+      - "-db-user=postgres"
+      - "-db-password=postgres"
+      - "-db-name=endpoint_security"
+      - "-db-sslmode=disable"
+    ports:
+      - "50051:50051"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 50051"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  admin-api:
+    <<: *control-plane-build
+    entrypoint: ["/usr/local/bin/admin"]
+    command:
+      - "-listen=:8080"
+      - "-allow-superuser"
+      - "-dev-insecure"
+      - "-dev-org-id=00000000-0000-0000-0000-000000000001"
+      - "-dev-role=admin"
+      - "-db-host=postgres"
+      - "-db-port=5432"
+      - "-db-user=postgres"
+      - "-db-password=postgres"
+      - "-db-name=endpoint_security"
+      - "-db-sslmode=disable"
+    ports:
+      - "8080:8080"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  admin-portal:
+    build:
+      context: ./admin-portal
+      dockerfile: Dockerfile
+    ports:
+      - "3000:80"
+    depends_on:
+      admin-api:
+        condition: service_healthy
+
+networks:
+  default:
+    name: esp-net
+
+volumes:
+  esp_postgres_data:

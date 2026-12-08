@@ -26,6 +26,12 @@ import (
 	"control-plane/internal/rbac"
 )
 
+// devAssertion is non-nil only when the process was started with
+// -dev-insecure. It lets a local or container deployment bypass the gateway
+// assertion by trusting a fixed organisation and role. It must never be set in
+// production; main sets it once before the server starts serving.
+var devAssertion *gateway.Assertion
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatalf("admin: %v", err)
@@ -47,8 +53,30 @@ func run() error {
 		assertionPublicKeyFile = flag.String("assertion-public-key-file", "", "PEM file containing the gateway's Ed25519 assertion public key (enforces assertion auth)")
 		assertionIssuer        = flag.String("assertion-issuer", gateway.DefaultAssertionIssuer, "expected assertion issuer")
 		assertionAudience      = flag.String("assertion-audience", gateway.DefaultAssertionAudience, "expected assertion audience")
+
+		allowSuperuser = flag.Bool("allow-superuser", false, "Allow a superuser/BYPASSRLS database role (local development only)")
+		devInsecure    = flag.Bool("dev-insecure", false, "Trust a fixed organisation/role instead of the gateway assertion (local development/container only; never in production)")
+		devOrgID       = flag.String("dev-org-id", "00000000-0000-0000-0000-000000000001", "Organisation id trusted by -dev-insecure")
+		devRole        = flag.String("dev-role", "admin", "Role trusted by -dev-insecure (viewer, operator or admin)")
 	)
 	flag.Parse()
+
+	if *devInsecure {
+		if *assertionPublicKeyFile != "" {
+			return errors.New("admin: -dev-insecure cannot be combined with -assertion-public-key-file")
+		}
+		if !rbac.ValidRole(rbac.Role(*devRole)) {
+			return fmt.Errorf("admin: -dev-role %q is not a known role", *devRole)
+		}
+		if *devOrgID == "" {
+			return errors.New("admin: -dev-org-id is required with -dev-insecure")
+		}
+		devAssertion = &gateway.Assertion{
+			Issuer: "dev", Audience: "dev", Subject: "dev",
+			OrgID: *devOrgID, Role: *devRole, Route: "/",
+		}
+		log.Printf("WARNING: -dev-insecure is enabled; the admin API trusts organisation %s with role %s without a gateway assertion (never use in production)", *devOrgID, *devRole)
+	}
 
 	database, err := db.OpenDB(&db.DBConfig{
 		Host:     *dbHost,
@@ -70,7 +98,10 @@ func run() error {
 	}
 
 	if err := database.CheckRLSEnforcement(context.Background()); err != nil {
-		return fmt.Errorf("rls enforcement: %w", err)
+		if !*allowSuperuser {
+			return fmt.Errorf("rls enforcement: %w", err)
+		}
+		log.Printf("WARNING: %v (allowed by -allow-superuser; local development only)", err)
 	}
 
 	var verifier *gateway.Verifier
@@ -212,18 +243,29 @@ func withAssertion(next http.HandlerFunc, verifier *gateway.Verifier, permission
 // access to a policy document but write access when it is saved.
 func withAssertionPerm(next http.HandlerFunc, verifier *gateway.Verifier, permissionFor func(*http.Request) rbac.Permission) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if verifier == nil {
+		var assertion *gateway.Assertion
+		switch {
+		case verifier != nil:
+			token := r.Header.Get(gateway.HeaderGatewayAssertion)
+			if token == "" {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "gateway assertion is missing")
+				return
+			}
+			verified, err := verifier.Verify(token)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "gateway assertion is invalid")
+				return
+			}
+			assertion = verified
+		case devAssertion != nil:
+			// -dev-insecure only: trust the configured org/role for local
+			// container development. main refuses to combine this with real
+			// assertion auth and logs a warning at startup.
+			synthetic := *devAssertion
+			synthetic.Route = r.URL.Path
+			assertion = &synthetic
+		default:
 			writeError(w, http.StatusServiceUnavailable, "assertion_auth", "assertion auth is not configured")
-			return
-		}
-		token := r.Header.Get(gateway.HeaderGatewayAssertion)
-		if token == "" {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "gateway assertion is missing")
-			return
-		}
-		assertion, err := verifier.Verify(token)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "gateway assertion is invalid")
 			return
 		}
 		role := rbac.Role(assertion.Role)

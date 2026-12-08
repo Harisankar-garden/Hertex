@@ -1,0 +1,27 @@
+# -------------------------------------------------
+# endpoint-agent — Windows container build (Windows hosts only)
+#
+# The agent needs Windows APIs (TPM, WFP, WDAC) and a real Windows kernel; it
+# cannot run in a Linux container. This file is only useful on a Windows host
+# running Docker with Windows containers, or in Windows CI. For the normal
+# cross-compile-on-Linux build see Dockerfile.linux.
+#
+#   docker build -f Dockerfile.windows -t esp/endpoint-agent:windows .
+#
+# The agent runs as a Windows service, so the runtime image just carries the
+# published payload; the service is installed by deploy/windows/install-agent.ps1.
+# -------------------------------------------------
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0-windowsservercore-ltsc2022 AS builder
+WORKDIR C:\src
+
+COPY . .
+
+RUN dotnet publish EndpointAgent.sln -c Release -r win-x64 --self-contained false -o C:\out
+
+FROM mcr.microsoft.com/dotnet/runtime:8.0-windowsservercore-ltsc2022
+WORKDIR C:\agent
+COPY --from=builder C:\out .
+
+# Installed and started as a service by the installer, not by the container.
+ENTRYPOINT ["Agent.Service.exe"]

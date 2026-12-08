@@ -1,0 +1,14 @@
+# Keep the build context small. Do NOT exclude build config (vite.config.ts,
+# tsconfig, tailwind/postcss configs, index.html) — `npm run build` needs them.
+node_modules
+dist
+coverage
+.playwright
+test-results
+*.log
+nohup.out
+.env
+.env.local
+.git
+.gitignore
+README.md
