@@ -22,6 +22,10 @@
     <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+    <!-- Override the transitive native SQLite bundle: Microsoft.Data.Sqlite
+         8.0.11 pulls SQLitePCLRaw.lib.e_sqlite3 2.1.6, which is flagged by
+         GHSA-2m69-gcr7-jv3q. 2.1.14 is API-compatible and patched. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
   </ItemGroup>
 
 </Project>

@@ -25,7 +25,7 @@ BUF_CACHE_DIR ?= $(ROOT)/.tmp/buf-cache
 npm_config_cache ?= $(ROOT)/.tmp/npm-cache
 export GOCACHE GOLANGCI_LINT_CACHE BUF_CACHE_DIR npm_config_cache
 
-.PHONY: help all verify test contracts pki-test csharp agent-build agent-test lint contracts-lint integration s3-integration kafka-integration kms-integration rls-fuzz gateway-test authz-build envoy-validate tools clean
+.PHONY: help all verify test contracts pki-test csharp agent-build agent-test lint contracts-lint integration s3-integration kafka-integration kms-integration rls-fuzz gateway-test authz-build envoy-validate vulncheck tools clean
 
 help:
 	@printf '%s\n' \
@@ -53,6 +53,7 @@ help:
 	  'make merkle-test    Run the Merkle tree tests with race detector' \
 	  'make anchor-test    Run the audit anchoring tests with race detector' \
 	  'make envoy-validate Validate deploy/envoy/envoy.yaml in Docker' \
+	  'make vulncheck      Scan Go/npm/NuGet dependencies for known CVEs' \
 	  'make tools          Install golangci-lint and buf into .bin/' \
 	  'make clean          Remove local caches and .bin/'
 
@@ -208,6 +209,22 @@ anchor-test:
 
 envoy-validate:
 	bash "$(ROOT)/scripts/validate-envoy.sh"
+
+# --- Dependency vulnerability scan ------------------------------------------
+
+# Govulncheck is pinned because the host toolchain is Go 1.18; newer
+# govulncheck releases require a newer Go. The Docker build uses a current
+# toolchain, so the shipped binaries do not inherit the local stdlib findings.
+# Override with GOVULNCHECK="govulncheck" once the host Go is >= 1.27.
+GOVULNCHECK ?= go run golang.org/x/vuln/cmd/govulncheck@v1.0.0
+
+vulncheck:
+	@echo "==> Go (govulncheck)"
+	(cd "$(ROOT)/control-plane" && $(GOVULNCHECK) ./...)
+	@echo "==> admin-portal (npm audit)"
+	(cd "$(ROOT)/admin-portal" && npm audit --omit=dev) || true
+	@echo "==> endpoint-agent (NuGet)"
+	(cd "$(ROOT)/endpoint-agent" && $(DOTNET) list package --vulnerable --include-transitive) || true
 
 # --- Tooling ----------------------------------------------------------------
 
