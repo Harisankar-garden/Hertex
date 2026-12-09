@@ -19,6 +19,13 @@ type Tx interface {
 	CreateOrganization(ctx context.Context, orgID, name string) error
 	InsertEnrollmentToken(ctx context.Context, token *EnrollmentToken) error
 	ConsumeEnrollmentToken(ctx context.Context, orgID, jti string) (*EnrollmentToken, error)
+	// GetEnrollmentToken reads a token without redeeming it, for the console's
+	// enrollment-progress poll.
+	GetEnrollmentToken(ctx context.Context, orgID, jti string) (*EnrollmentToken, error)
+	// RevokeEnrollmentToken permanently disables a token (idempotent).
+	RevokeEnrollmentToken(ctx context.Context, orgID, jti string) error
+	// DeviceByEnrollmentJTI returns the newest device enrolled with a token.
+	DeviceByEnrollmentJTI(ctx context.Context, orgID, jti string) (*Device, error)
 	UpsertDevice(ctx context.Context, device *Device) error
 	// TouchDevice records a device heartbeat. It is a no-op for unknown
 	// devices so a stale stream cannot resurrect a decommissioned endpoint.
@@ -110,11 +117,13 @@ func (t *sqlTx) CreateOrganization(ctx context.Context, orgID, name string) erro
 
 func (t *sqlTx) InsertEnrollmentToken(ctx context.Context, token *EnrollmentToken) error {
 	err := t.tx.QueryRowContext(ctx, `
-		INSERT INTO app.enrollment_tokens (org_id, jti, device_id_hint, expires_at)
-		VALUES ($1, $2, NULLIF($3, ''), $4)
-		RETURNING id`,
-		token.OrgID, token.JTI, token.DeviceIDHint, token.ExpiresAt,
-	).Scan(&token.ID)
+		INSERT INTO app.enrollment_tokens
+			(org_id, jti, device_id_hint, group_id, reusable, max_uses, expires_at)
+		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, $6, $7)
+		RETURNING id, created_at`,
+		token.OrgID, token.JTI, token.DeviceIDHint, token.GroupID,
+		token.Reusable, token.MaxUses, token.ExpiresAt,
+	).Scan(&token.ID, &token.CreatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmtErr(ErrConflict, "enrollment token already exists")
@@ -126,17 +135,40 @@ func (t *sqlTx) InsertEnrollmentToken(ctx context.Context, token *EnrollmentToke
 
 func (t *sqlTx) ConsumeEnrollmentToken(ctx context.Context, orgID, jti string) (*EnrollmentToken, error) {
 	token := &EnrollmentToken{OrgID: orgID, JTI: jti}
-	var hint sql.NullString
+	var (
+		hint      sql.NullString
+		group     sql.NullString
+		maxUses   sql.NullInt32
+		usedAt    sql.NullTime
+		lastUsed  sql.NullTime
+		revokedAt sql.NullTime
+	)
+	// One statement enforces every admission rule and does the bookkeeping, so
+	// two racing enrollments cannot both consume the last use of a key:
+	//   * the token exists in this organisation;
+	//   * it neither expired nor was revoked;
+	//   * a single-use token has never been used;
+	//   * a reusable token has uses left.
+	// used_at is only set for single-use tokens so the reusable key's row keeps
+	// a first-consumption timestamp separate from last_used_at.
 	err := t.tx.QueryRowContext(ctx, `
 		UPDATE app.enrollment_tokens
-		SET used_at = now()
+		SET uses = uses + 1,
+		    used_at = CASE WHEN reusable THEN used_at ELSE now() END,
+		    last_used_at = now()
 		WHERE org_id = $1
 		  AND jti = $2
-		  AND used_at IS NULL
 		  AND expires_at > now()
-		RETURNING id, device_id_hint, expires_at`,
+		  AND revoked_at IS NULL
+		  AND (reusable OR used_at IS NULL)
+		  AND (max_uses IS NULL OR uses < max_uses)
+		RETURNING id, device_id_hint, group_id, reusable, max_uses, uses,
+		          expires_at, created_at, used_at, last_used_at, revoked_at`,
 		orgID, jti,
-	).Scan(&token.ID, &hint, &token.ExpiresAt)
+	).Scan(
+		&token.ID, &hint, &group, &token.Reusable, &maxUses, &token.Uses,
+		&token.ExpiresAt, &token.CreatedAt, &usedAt, &lastUsed, &revokedAt,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTokenInvalid
 	}
@@ -144,7 +176,116 @@ func (t *sqlTx) ConsumeEnrollmentToken(ctx context.Context, orgID, jti string) (
 		return nil, fmt.Errorf("consume enrollment token: %w", err)
 	}
 	token.DeviceIDHint = hint.String
+	token.GroupID = group.String
+	if maxUses.Valid {
+		value := int(maxUses.Int32)
+		token.MaxUses = &value
+	}
+	token.UsedAt = nullTimePtr(usedAt)
+	token.LastUsedAt = nullTimePtr(lastUsed)
+	token.RevokedAt = nullTimePtr(revokedAt)
 	return token, nil
+}
+
+func (t *sqlTx) GetEnrollmentToken(ctx context.Context, orgID, jti string) (*EnrollmentToken, error) {
+	token := &EnrollmentToken{OrgID: orgID, JTI: jti}
+	var (
+		hint      sql.NullString
+		group     sql.NullString
+		maxUses   sql.NullInt32
+		usedAt    sql.NullTime
+		lastUsed  sql.NullTime
+		revokedAt sql.NullTime
+	)
+	err := t.tx.QueryRowContext(ctx, `
+		SELECT id, device_id_hint, group_id, reusable, max_uses, uses,
+		       expires_at, created_at, used_at, last_used_at, revoked_at
+		FROM app.enrollment_tokens
+		WHERE org_id = $1 AND jti = $2`,
+		orgID, jti,
+	).Scan(
+		&token.ID, &hint, &group, &token.Reusable, &maxUses, &token.Uses,
+		&token.ExpiresAt, &token.CreatedAt, &usedAt, &lastUsed, &revokedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get enrollment token: %w", err)
+	}
+	token.DeviceIDHint = hint.String
+	token.GroupID = group.String
+	if maxUses.Valid {
+		value := int(maxUses.Int32)
+		token.MaxUses = &value
+	}
+	token.UsedAt = nullTimePtr(usedAt)
+	token.LastUsedAt = nullTimePtr(lastUsed)
+	token.RevokedAt = nullTimePtr(revokedAt)
+	return token, nil
+}
+
+func (t *sqlTx) RevokeEnrollmentToken(ctx context.Context, orgID, jti string) error {
+	result, err := t.tx.ExecContext(ctx, `
+		UPDATE app.enrollment_tokens
+		SET revoked_at = COALESCE(revoked_at, now())
+		WHERE org_id = $1 AND jti = $2`,
+		orgID, jti)
+	if err != nil {
+		return fmt.Errorf("revoke enrollment token: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("revoke enrollment token: %w", err)
+	}
+	if rows == 0 {
+		return fmtErr(ErrNotFound, "enrollment token %s", jti)
+	}
+	return nil
+}
+
+// DeviceByEnrollmentJTI returns the newest device enrolled with jti. Reusable
+// keys can have many devices; the console only needs one to prove progress and
+// a link to the inventory.
+func (t *sqlTx) DeviceByEnrollmentJTI(ctx context.Context, orgID, jti string) (*Device, error) {
+	device := &Device{OrgID: orgID}
+	var (
+		enrolledAt   sql.NullTime
+		lastSeenAt   sql.NullTime
+		certNotAfter sql.NullTime
+	)
+	err := t.tx.QueryRowContext(ctx, `
+		SELECT id, org_id, device_id, COALESCE(serial_number, ''),
+		       COALESCE(common_name, ''), status, enrolled_at,
+		       last_seen_at, cert_not_after, COALESCE(metadata, '{}'::jsonb)
+		FROM app.devices
+		WHERE org_id = $1 AND metadata->>'enrollment_jti' = $2
+		ORDER BY enrolled_at DESC
+		LIMIT 1`,
+		orgID, jti,
+	).Scan(
+		&device.ID, &device.OrgID, &device.DeviceID, &device.Serial,
+		&device.CommonName, &device.Status, &enrolledAt,
+		&lastSeenAt, &certNotAfter, &device.Metadata,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrDeviceNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find device by enrollment token: %w", err)
+	}
+	device.EnrolledAt = enrolledAt.Time.UTC()
+	device.LastSeenAt = lastSeenAt.Time.UTC()
+	device.CertNotAfter = certNotAfter.Time.UTC()
+	return device, nil
+}
+
+func nullTimePtr(value sql.NullTime) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+	t := value.Time
+	return &t
 }
 
 func (t *sqlTx) UpsertDevice(ctx context.Context, device *Device) error {

@@ -8,7 +8,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -157,19 +159,95 @@ func (d *DB) BootstrapOrg(ctx context.Context, name string) (string, error) {
 
 // IssueEnrollmentToken creates a single-use enrollment token for orgID.
 func (d *DB) IssueEnrollmentToken(ctx context.Context, orgID, jti string, ttl time.Duration, deviceHint string) error {
-	if jti == "" {
+	return d.IssueEnrollmentTokenOptions(ctx, orgID, EnrollmentTokenOptions{
+		JTI:        jti,
+		TTL:        ttl,
+		DeviceHint: deviceHint,
+	})
+}
+
+// EnrollmentTokenOptions describes a token to issue.
+type EnrollmentTokenOptions struct {
+	JTI        string
+	TTL        time.Duration
+	DeviceHint string
+	// GroupID places every device enrolled with this token into the group. An
+	// unknown group is rejected rather than silently enrolling the device with
+	// no group.
+	GroupID string
+	// Reusable turns the token into a fleet deployment key.
+	Reusable bool
+	// MaxUses bounds a reusable key. Nil means unlimited.
+	MaxUses *int
+}
+
+// IssueEnrollmentTokenOptions creates an enrollment token with fleet options.
+func (d *DB) IssueEnrollmentTokenOptions(ctx context.Context, orgID string, opts EnrollmentTokenOptions) error {
+	if strings.TrimSpace(opts.JTI) == "" {
 		return fmt.Errorf("%w: token id is required", ErrInvalidArgument)
 	}
-	if ttl <= 0 {
+	if opts.TTL <= 0 {
 		return fmt.Errorf("%w: token ttl must be positive", ErrInvalidArgument)
 	}
+	if opts.MaxUses != nil && *opts.MaxUses <= 0 {
+		return fmt.Errorf("%w: max_uses must be positive", ErrInvalidArgument)
+	}
+	if opts.MaxUses != nil && !opts.Reusable {
+		return fmt.Errorf("%w: max_uses requires a reusable token", ErrInvalidArgument)
+	}
+	if opts.Reusable && strings.TrimSpace(opts.DeviceHint) != "" {
+		// Every PC that redeems a fleet key would otherwise enroll as the same
+		// device id and overwrite the previous device.
+		return fmt.Errorf("%w: a reusable token must not pin a device id", ErrInvalidArgument)
+	}
 	return d.WithOrgTx(ctx, orgID, func(tx Tx) error {
+		if opts.GroupID != "" {
+			if _, err := tx.GetDeviceGroup(ctx, orgID, opts.GroupID); err != nil {
+				if errors.Is(err, ErrNotFound) {
+					return fmt.Errorf("%w: device group %q does not exist", ErrInvalidArgument, opts.GroupID)
+				}
+				return err
+			}
+		}
 		return tx.InsertEnrollmentToken(ctx, &EnrollmentToken{
 			OrgID:        orgID,
-			JTI:          jti,
-			DeviceIDHint: deviceHint,
-			ExpiresAt:    time.Now().Add(ttl),
+			JTI:          opts.JTI,
+			DeviceIDHint: opts.DeviceHint,
+			GroupID:      opts.GroupID,
+			Reusable:     opts.Reusable,
+			MaxUses:      opts.MaxUses,
+			ExpiresAt:    time.Now().Add(opts.TTL),
 		})
+	})
+}
+
+// EnrollmentTokenStatus returns the token row without consuming it.
+func (d *DB) EnrollmentTokenStatus(ctx context.Context, orgID, jti string) (*EnrollmentToken, error) {
+	var token *EnrollmentToken
+	err := d.WithOrgTx(ctx, orgID, func(tx Tx) error {
+		var txErr error
+		token, txErr = tx.GetEnrollmentToken(ctx, orgID, jti)
+		return txErr
+	})
+	return token, err
+}
+
+// DeviceByEnrollmentToken returns the newest device enrolled with a token.
+func (d *DB) DeviceByEnrollmentToken(ctx context.Context, orgID, jti string) (*Device, error) {
+	var device *Device
+	err := d.WithOrgTx(ctx, orgID, func(tx Tx) error {
+		var txErr error
+		device, txErr = tx.DeviceByEnrollmentJTI(ctx, orgID, jti)
+		return txErr
+	})
+	return device, err
+}
+
+// RevokeEnrollmentToken permanently disables a fleet key. Single-use tokens can
+// be revoked too, which retires an unused command immediately.
+func (d *DB) RevokeEnrollmentToken(ctx context.Context, orgID, jti string) error {
+	return d.WithOrgTx(ctx, orgID, func(tx Tx) error {
+		return tx.RevokeEnrollmentToken(ctx, orgID, jti)
 	})
 }
 

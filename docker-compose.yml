@@ -99,6 +99,11 @@ services:
       - "-db-sslmode=disable"
     ports:
       - "50051:50051"
+    volumes:
+      # The software PKI writes the org policy-signing key here. The admin API
+      # mounts the same volume so the join code can carry the public key before
+      # the first device connects.
+      - esp_keys:/app/keys
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -123,8 +128,18 @@ services:
       - "-db-password=postgres"
       - "-db-name=endpoint_security"
       - "-db-sslmode=disable"
+      # Serve the Windows installer at /downloads/ and put the org policy key
+      # into join codes. /downloads is bind-mounted from the host build output.
+      - "-downloads-dir=/downloads"
+      - "-policy-key-dir=/app/keys"
+      # The gRPC server writes its root CA here on startup; join codes embed it
+      # so the agent can pin the control plane instead of trusting the OS store.
+      - "-control-plane-ca-file=/app/keys/root-ca.crt"
     ports:
       - "8080:8080"
+    volumes:
+      - esp_keys:/app/keys
+      - ./dist/windows:/downloads:ro
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -150,3 +165,4 @@ networks:
 
 volumes:
   esp_postgres_data:
+  esp_keys:

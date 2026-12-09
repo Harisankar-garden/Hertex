@@ -105,7 +105,10 @@ scope bar. Saving a group document makes it independent.
 | `/v1/admin/violations` | GET | `devices:view` | Blocked attempts and their totals. |
 | `/v1/admin/audit` | GET | `audit:view` | Audit events (newest first) with the newest Merkle anchor. `DELETE` is always refused: the trail is append-only. |
 | `/v1/admin/groups` | GET / POST | `devices:view` / `devices:manage` | List the group tree; create a group (its id is also a policy scope). |
-| `/v1/admin/tokens` | POST | `devices:manage` | Issue a single-use enrollment token and return the one-line command. |
+| `/v1/admin/enrollment-tokens` | POST | `tokens:manage` | Issue a single-use token or a reusable fleet key (`group_id`, `reusable`, `max_uses`). `/tokens` remains an alias. |
+| `/v1/admin/enrollment-tokens/{jti}` | GET / DELETE | `devices:view` / `tokens:manage` | Poll enrollment progress (status, uses, enrolled device) or revoke the key. |
+| `/v1/admin/enrollment-config` | GET | `devices:view` | Return the org policy-signing public key and control-plane CA (plus warnings) that a join code must carry. |
+| `/downloads/HertexAgentSetup.exe` | GET | public | Newest versioned installer, served from `-downloads-dir`. |
 
 ## Repository layout
 
@@ -143,7 +146,7 @@ Three binaries, all under `cmd/`:
 | `inventory` | Read model joining policies, devices, groups, and the RBAC matrix for the admin portal. |
 | `policy` | Canonical policy document, Ed25519 signing, epoch assignment, device/group targeting. |
 | `rules` | The editable rule document: applications, external devices, default-deny domains, service catalogue, agent projection. |
-| `enrollment` | Single-use, CSR-bound enrollment; TPM attestation hook. |
+| `enrollment` | CSR-bound enrollment; single-use tokens or reusable, revocable fleet keys; TPM attestation hook. |
 | `tpm` | TPM 2.0 MakeCredential/ActivateCredential attestor + simulator. |
 | `pki` | CA interface with a software HSM mock (production: AWS KMS / PKCS#11). |
 | `envelope` | Per-organisation DEK envelope encryption for policy plaintext. |

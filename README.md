@@ -104,18 +104,25 @@ The script detects the host's LAN address, waits for the admin API, issues a
 single-use token, and prints one line:
 
 ```text
-HertexAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SERVER=http://192.168.1.50:50051 /CODE=HRTX1.eyJvIjoi... /ALLOWINSECURE=1
+curl.exe -fsSL "http://192.168.1.50:8080/downloads/HertexAgentSetup.exe" -o "%TEMP%\hertex-setup.exe" && "%TEMP%\hertex-setup.exe" /VERYSILENT /NORESTART /CODE=HRTX1.eyJvIjoi...
 ```
 
 Run it as Administrator inside the Windows VM. The **join code** (`HRTX1.…`)
-carries the organisation, token, server and (when present) the policy-signing
-public key, so there is nothing else to copy. The console's **Enroll device**
-dialog produces the same command. `SERVER` may be a bare IP; the installer adds
-`https://` and `:50051` when omitted.
+carries the organisation, token, control-plane address, policy-signing public
+key and control-plane CA (with its SHA-256 fingerprint), so there is nothing
+else to copy and no server address to type. The console's **Enroll device**
+dialog produces the same command and detects the server address itself; use
+its **Advanced** field only for a split-host deployment.
 
-> The token is single-use and expires in 15 minutes. Re-run `make lab-enroll` to
-> issue a fresh code. `/ALLOWINSECURE=1` exists only because the compose stack
-> serves plaintext gRPC; a production install uses `https://` plus mTLS.
+Fleet/group deployments can issue one reusable, revocable key for a whole group
+from the same dialog. The key places every enrolled PC in the selected group, so
+scoped policy applies on the first connection.
+
+> The default key is single-use and expires in 15 minutes. Re-run
+> `make lab-enroll` (or click **Generate command** again) for a fresh code. The
+> compose stack serves plaintext gRPC, so its join code marks the endpoint as
+> development-only insecure; a production install uses `https://` plus mTLS and
+> never sets that flag.
 
 ## Run the control plane
 

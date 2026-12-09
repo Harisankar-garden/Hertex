@@ -23,12 +23,22 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/downloads': {
+        target: process.env.VITE_API_PROXY ?? 'http://localhost:8080',
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
   preview: {
     port: 3000,
     proxy: {
       '/v1/admin': {
+        target: process.env.VITE_API_PROXY ?? 'http://localhost:8080',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/downloads': {
         target: process.env.VITE_API_PROXY ?? 'http://localhost:8080',
         changeOrigin: true,
         secure: false,

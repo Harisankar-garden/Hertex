@@ -3,11 +3,13 @@
 /**
  * Environment variables consumed by the admin portal.
  *
- * Copy `.env.example` to `.env.local` and adjust for your deployment.
+ * Set them in `.env.local` (Vite) for local development.
  */
 interface ImportMetaEnv {
   /** Base URL of the admin API. Defaults to the same-origin /v1/admin. */
   readonly VITE_API_BASE_URL?: string;
+  /** Public gRPC address put into join codes (defaults to the page host). */
+  readonly VITE_GRPC_PUBLIC_ADDR?: string;
   /** Dev-server proxy target for the control-plane gateway. */
   readonly VITE_API_PROXY?: string;
   /** OIDC provider issuer base, e.g. https://idp.example.com/realms/example. */

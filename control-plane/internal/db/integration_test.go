@@ -270,6 +270,109 @@ func TestIntegrationEnrollmentAndTokenReplay(t *testing.T) {
 	}
 }
 
+func TestIntegrationFleetTokenEnrollsGroupAndHonoursMaxUses(t *testing.T) {
+	env := newIntegrationEnv(t)
+	ctx := context.Background()
+
+	orgID := env.newOrg(t, "Fleet Org")
+	groupID := "finance-workstations"
+	if err := env.app.WithOrgTx(ctx, orgID, func(tx db.Tx) error {
+		return tx.CreateDeviceGroup(ctx, &db.DeviceGroup{
+			OrgID:   orgID,
+			GroupID: groupID,
+			Name:    "Finance Workstations",
+		})
+	}); err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	maxUses := 2
+	if err := env.app.IssueEnrollmentTokenOptions(ctx, orgID, db.EnrollmentTokenOptions{
+		JTI:      "fleet-integration",
+		TTL:      time.Hour,
+		GroupID:  groupID,
+		Reusable: true,
+		MaxUses:  &maxUses,
+	}); err != nil {
+		t.Fatalf("issue fleet token: %v", err)
+	}
+
+	status, err := env.app.EnrollmentTokenStatus(ctx, orgID, "fleet-integration")
+	if err != nil {
+		t.Fatalf("read token status: %v", err)
+	}
+	if got := status.Status(time.Now().UTC()); got != "active" {
+		t.Fatalf("fresh fleet token status = %q, want active", got)
+	}
+	if !status.Reusable || status.MaxUses == nil || *status.MaxUses != maxUses {
+		t.Fatalf("fleet token metadata = %+v", status)
+	}
+
+	svc := enrollment.NewService(env.app, env.pki)
+	for _, hostname := range []string{"device-fin-01", "device-fin-02"} {
+		csr, _ := makeDeviceCSR(t, hostname)
+		if _, err := svc.Enroll(ctx, &device.EnrollmentRequest{
+			Jti: "fleet-integration", OrgId: orgID, Csr: csr,
+		}, ""); err != nil {
+			t.Fatalf("enroll %s with fleet token: %v", hostname, err)
+		}
+	}
+
+	status, err = env.app.EnrollmentTokenStatus(ctx, orgID, "fleet-integration")
+	if err != nil {
+		t.Fatalf("re-read token status: %v", err)
+	}
+	if status.Uses != maxUses {
+		t.Fatalf("uses = %d, want %d", status.Uses, maxUses)
+	}
+	if got := status.Status(time.Now().UTC()); got != "exhausted" {
+		t.Fatalf("exhausted token status = %q, want exhausted", got)
+	}
+
+	// The fleet key's group must be written into every device's metadata so it
+	// inherits the group's policy without a second admin call.
+	for _, hostname := range []string{"device-fin-01", "device-fin-02"} {
+		var metadataGroup string
+		if err := env.admin.QueryRowContext(ctx,
+			`SELECT COALESCE(metadata->>'group', '') FROM app.devices WHERE org_id = $1 AND common_name = $2`,
+			orgID, hostname).Scan(&metadataGroup); err != nil {
+			t.Fatalf("read metadata for %s: %v", hostname, err)
+		}
+		if metadataGroup != groupID {
+			t.Fatalf("%s group = %q, want %q", hostname, metadataGroup, groupID)
+		}
+	}
+
+	// Progress polling links the token to a device it enrolled.
+	deviceRecord, err := env.app.DeviceByEnrollmentToken(ctx, orgID, "fleet-integration")
+	if err != nil {
+		t.Fatalf("find enrolled device: %v", err)
+	}
+	if deviceRecord.DeviceID != "fin-02" && deviceRecord.DeviceID != "fin-01" {
+		t.Fatalf("unexpected enrolled device %q", deviceRecord.DeviceID)
+	}
+
+	// The next enrollment is over the limit.
+	csr, _ := makeDeviceCSR(t, "device-fin-03")
+	if _, err := svc.Enroll(ctx, &device.EnrollmentRequest{
+		Jti: "fleet-integration", OrgId: orgID, Csr: csr,
+	}, ""); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatalf("enrollment past max_uses should be denied, got %v", err)
+	}
+
+	// Revocation retires the key immediately.
+	if err := env.app.RevokeEnrollmentToken(ctx, orgID, "fleet-integration"); err != nil {
+		t.Fatalf("revoke fleet token: %v", err)
+	}
+	status, err = env.app.EnrollmentTokenStatus(ctx, orgID, "fleet-integration")
+	if err != nil {
+		t.Fatalf("read revoked token: %v", err)
+	}
+	if got := status.Status(time.Now().UTC()); got != "revoked" {
+		t.Fatalf("revoked token status = %q, want revoked", got)
+	}
+}
+
 func TestIntegrationPolicyAtRestEncryptionAndVerification(t *testing.T) {
 	env := newIntegrationEnv(t)
 	ctx := context.Background()

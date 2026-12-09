@@ -1,4 +1,5 @@
-// Package enrollment implements single-use, CSR-bound device enrollment.
+// Package enrollment implements CSR-bound device enrollment. A token is
+// single-use unless it was issued as a reusable fleet key.
 package enrollment
 
 import (
@@ -8,6 +9,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -180,7 +182,7 @@ func (s *Service) Enroll(ctx context.Context, req *device.EnrollmentRequest, aut
 			Status:       "enrolled",
 			EnrolledAt:   s.now().UTC(),
 			CertNotAfter: issued.ExpiresAt,
-			Metadata:     []byte(fmt.Sprintf(`{"enrollment_jti":%q}`, jti)),
+			Metadata:     enrollmentMetadata(jti, token.GroupID),
 		}
 		if err := tx.UpsertDevice(ctx, record); err != nil {
 			return err
@@ -397,4 +399,22 @@ func commonName(deviceID string) string {
 		return deviceID
 	}
 	return "device-" + deviceID
+}
+
+// enrollmentMetadata records which token enrolled the device and, when the
+// token carried one, the group the device joins. Device.Group() reads the
+// "group" key, so a fleet key places every device in the selected group without
+// a second admin call.
+func enrollmentMetadata(jti, groupID string) []byte {
+	metadata := map[string]string{"enrollment_jti": jti}
+	if groupID != "" {
+		metadata["group"] = groupID
+	}
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		// json.Marshal cannot fail for a map[string]string; keep the caller's
+		// transaction safe with the minimal metadata if it somehow does.
+		return []byte(fmt.Sprintf(`{"enrollment_jti":%q}`, jti))
+	}
+	return encoded
 }

@@ -65,7 +65,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | Gateway-signed Ed25519 assertion for admin API calls | `internal/gateway` | Done |
 | Spoofed-header stripping at the gateway | `internal/gateway` | Done |
 | RBAC with 3 roles × 12 fine-grained permissions | `internal/rbac` | Done |
-| Single-use enrollment tokens, CSR-bound device certificates | `internal/enrollment` | Done |
+| Single-use and reusable fleet enrollment tokens, CSR-bound device certificates, automatic group assignment | `internal/enrollment`, migration `0012` | Done |
 | TPM 2.0 MakeCredential / ActivateCredential attestation (control-plane side) | `internal/tpm` | Done |
 | Windows TPM provider with automatic simulated fallback | `endpoint-agent/Agent.Core/Tpm/` | Done (VM proof pending) |
 | SCIM 2.0 user + group provisioning | `internal/scim` | Done |
@@ -195,6 +195,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 22 | **AWS KMS envelope adapter** — `-kms-backend=aws` wraps every per-org DEK with a symmetric KMS key; the `org_id` encryption context binds a blob to its tenant, and the wrapped form is version-tagged so a local blob is never sent to KMS | 6 unit tests + 2 opt-in tests against a real KMS API (`make kms-integration`, LocalStack) | this branch |
 | 23 | **Working container stack** — `docker compose up --build` brings up PostgreSQL, migrations, the demo seed, the gRPC control plane, the admin HTTP API, and the Nginx-served portal; `/v1/admin` is proxied from the portal to the API | `docker compose build`/`up` verified; `curl` checks for `/healthz`, `/v1/admin/session`, and the portal proxy all return 200 | this branch |
 | 24 | **Dependency vulnerability scan** — `make vulncheck` runs govulncheck, `npm audit`, and NuGet; the portal and NuGet findings were fixed (react-router 7.18.7, SQLitePCLRaw 2.1.14) | 0 production npm advisories, 0 vulnerable NuGet packages; Go findings documented as host-toolchain/module-pin items | this branch |
+| 25 | **One-step onboarding** — the console's Enroll dialog issues single-use or reusable/revocable fleet keys, embeds the policy key + control-plane CA in `HRTX1`, detects the server address, assigns the target group, and polls the token until the device connects; the admin API serves `/downloads/HertexAgentSetup.exe`; the Inno wizard asks for one join code and skips the page for `/CODE=` | Go unit + PostgreSQL integration tests (fleet max-uses/revocation/group metadata), 59 portal tests, Inno/PowerShell 5.1-compatible parsing | this branch |
 
 ### 3.2 Implemented but **not proven on real Windows hardware** (needs a Windows VM)
 
@@ -280,7 +281,7 @@ docker compose up --build   # full local stack: http://localhost:3000
 cd admin-portal && npx tsc -b --noEmit && npm run build && npm test -- --run
 ```
 
-Current numbers: **449 .NET tests passing**, **58 portal tests passing**, all Go
+Current numbers: **449 .NET tests passing**, **59 portal tests passing**, all Go
 packages green, contracts valid, lint clean. `make verify` also builds
 `Agent.Core` for `win-x64` in Release so the Windows P/Invoke surface is
 compiled for the shipped runtime on every gate. The WFP interop tests pin the

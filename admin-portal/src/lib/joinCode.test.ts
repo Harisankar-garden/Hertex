@@ -50,6 +50,19 @@ describe('join codes', () => {
     expect(decoded.i).toBe(true);
   });
 
+  it('carries the control-plane CA and its fingerprint', () => {
+    const cac = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
+    const decoded = decodeJoinCode(
+      encodeJoinCode({
+        ...input,
+        caPem: cac,
+        caFingerprint: 'a'.repeat(64),
+      }),
+    );
+    expect(decoded.c).toBe(cac);
+    expect(decoded.f).toBe('a'.repeat(64));
+  });
+
   it('rejects a code without the prefix', () => {
     expect(() => decodeJoinCode('nope')).toThrow(/must start with/);
   });

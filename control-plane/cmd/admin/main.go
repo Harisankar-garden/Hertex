@@ -7,18 +7,28 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
+	"path/filepath"
+	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"control-plane.pki"
 	"control-plane/internal/db"
 	"control-plane/internal/devicegroup"
 	"control-plane/internal/gateway"
@@ -58,6 +68,10 @@ func run() error {
 		devInsecure    = flag.Bool("dev-insecure", false, "Trust a fixed organisation/role instead of the gateway assertion (local development/container only; never in production)")
 		devOrgID       = flag.String("dev-org-id", "00000000-0000-0000-0000-000000000001", "Organisation id trusted by -dev-insecure")
 		devRole        = flag.String("dev-role", "admin", "Role trusted by -dev-insecure (viewer, operator or admin)")
+
+		downloadsDir       = flag.String("downloads-dir", "", "Directory holding HertexAgentSetup.exe / HertexAgent.msi (served at /downloads/; empty disables downloads)")
+		policyKeyDir       = flag.String("policy-key-dir", "", "Software PKI key directory for the organisation policy-signing key (used by join codes)")
+		controlPlaneCAFile = flag.String("control-plane-ca-file", "", "PEM file with the control-plane CA certificate to pin and embed in join codes")
 	)
 	flag.Parse()
 
@@ -126,7 +140,11 @@ func run() error {
 	groups := devicegroup.NewService(database)
 	inventorySvc := inventory.NewService(database, groups)
 
-	handler := newHandler(database, verifier, inventorySvc)
+	handler := newHandlerWithConfig(database, verifier, inventorySvc, handlerConfig{
+		DownloadsDir:       *downloadsDir,
+		PolicyKeyDir:       *policyKeyDir,
+		ControlPlaneCAFile: *controlPlaneCAFile,
+	})
 	server := &http.Server{
 		Addr:              *listen,
 		Handler:           handler,
@@ -161,11 +179,40 @@ func run() error {
 	return nil
 }
 
+// handlerConfig carries the optional feature paths for the admin API. The zero
+// value keeps the original behaviour: no installer downloads and no join-code
+// key material (the portal then shows a warning instead of issuing a command
+// the agent cannot verify).
+type handlerConfig struct {
+	DownloadsDir       string
+	PolicyKeyDir       string
+	ControlPlaneCAFile string
+}
+
 func newHandler(database *db.DB, verifier *gateway.Verifier, inventorySvc *inventory.Service) http.Handler {
+	return newHandlerWithConfig(database, verifier, inventorySvc, handlerConfig{})
+}
+
+func newHandlerWithConfig(database *db.DB, verifier *gateway.Verifier, inventorySvc *inventory.Service, cfg handlerConfig) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthHandler)
+	// Installer downloads are public: the binary is not a secret, and the
+	// endpoint must be able to fetch it before it has any credentials.
+	mux.HandleFunc("/downloads/", downloadsHandler(cfg.DownloadsDir))
+
 	mux.HandleFunc("/v1/admin/orgs", withAssertion(makeOrgHandler(database), verifier, rbac.PermManageOrg))
 	mux.HandleFunc("/v1/admin/tokens", withAssertion(issueTokenHandler(database), verifier, rbac.PermManageTokens))
+	// Fleet tokens and per-token status/revocation. The older /tokens route
+	// stays as an alias so an existing console keeps working during an upgrade.
+	mux.HandleFunc("/v1/admin/enrollment-tokens", withAssertion(issueTokenHandler(database), verifier, rbac.PermManageTokens))
+	mux.HandleFunc("/v1/admin/enrollment-tokens/", withAssertionPerm(enrollmentTokenHandler(database), verifier,
+		func(r *http.Request) rbac.Permission {
+			if r.Method == http.MethodGet {
+				return rbac.PermViewDevices
+			}
+			return rbac.PermManageTokens
+		}))
+	mux.HandleFunc("/v1/admin/enrollment-config", withAssertion(enrollmentConfigHandler(cfg), verifier, rbac.PermViewDevices))
 	// The audit log is append-only for every role: the refusal is returned
 	// before authentication so the guarantee holds even for direct calls.
 	mux.HandleFunc("/v1/admin/audit", appendOnlyAuditRoute(auditHandler(inventorySvc), verifier))
@@ -397,6 +444,9 @@ func issueTokenHandler(database *db.DB) http.HandlerFunc {
 			JTI        string `json:"jti"`
 			DeviceHint string `json:"device_hint,omitempty"`
 			TTLSeconds int64  `json:"ttl_seconds,omitempty"`
+			GroupID    string `json:"group_id,omitempty"`
+			Reusable   bool   `json:"reusable,omitempty"`
+			MaxUses    *int   `json:"max_uses,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", "malformed request body")
@@ -410,9 +460,28 @@ func issueTokenHandler(database *db.DB) http.HandlerFunc {
 		if ttl <= 0 {
 			ttl = 15 * time.Minute
 		}
+		if req.MaxUses != nil && *req.MaxUses <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "max_uses must be a positive integer")
+			return
+		}
 
-		err := database.IssueEnrollmentToken(r.Context(), assertion.OrgID, req.JTI, ttl, req.DeviceHint)
+		err := database.IssueEnrollmentTokenOptions(r.Context(), assertion.OrgID, db.EnrollmentTokenOptions{
+			JTI:        req.JTI,
+			TTL:        ttl,
+			DeviceHint: req.DeviceHint,
+			GroupID:    strings.TrimSpace(req.GroupID),
+			Reusable:   req.Reusable,
+			MaxUses:    req.MaxUses,
+		})
 		if err != nil {
+			if errors.Is(err, db.ErrInvalidArgument) || errors.Is(err, db.ErrNotFound) {
+				writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+				return
+			}
+			if errors.Is(err, db.ErrConflict) {
+				writeError(w, http.StatusConflict, "invalid_request", err.Error())
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "internal", err.Error())
 			return
 		}
@@ -420,10 +489,279 @@ func issueTokenHandler(database *db.DB) http.HandlerFunc {
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"jti":        req.JTI,
 			"org_id":     assertion.OrgID,
+			"group_id":   strings.TrimSpace(req.GroupID),
+			"reusable":   req.Reusable,
+			"max_uses":   req.MaxUses,
+			"uses":       0,
 			"command":    enrollmentCommand(assertion.OrgID, req.JTI),
 			"expires_at": time.Now().UTC().Add(ttl).Format(time.RFC3339),
 		})
 	}
+}
+
+// enrollmentTokenHandler serves the enrollment-progress poll and revocation.
+//
+//	GET    /v1/admin/enrollment-tokens/{jti}         token status
+//	DELETE /v1/admin/enrollment-tokens/{jti}         revoke
+//	POST   /v1/admin/enrollment-tokens/{jti}/revoke  revoke
+//
+// The status poll is what the console uses to report "agent connected": the
+// response names the device that consumed the token, so the operator does not
+// have to type a hostname for the UI to find it.
+func enrollmentTokenHandler(database *db.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		assertion := assertionFromContext(r)
+		if assertion == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing assertion")
+			return
+		}
+
+		raw := strings.TrimPrefix(r.URL.Path, "/v1/admin/enrollment-tokens/")
+		raw = strings.Trim(raw, "/")
+		revoke := false
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(raw, "/revoke"):
+			raw = strings.TrimSuffix(raw, "/revoke")
+			revoke = true
+		case r.Method == http.MethodDelete:
+			revoke = true
+		case r.Method == http.MethodGet:
+		default:
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		jti := strings.Trim(raw, "/")
+		if jti == "" || strings.Contains(jti, "/") {
+			writeError(w, http.StatusBadRequest, "invalid_request", "a token id is required")
+			return
+		}
+
+		if revoke {
+			err := database.RevokeEnrollmentToken(r.Context(), assertion.OrgID, jti)
+			if err != nil {
+				if errors.Is(err, db.ErrNotFound) {
+					writeError(w, http.StatusNotFound, "not_found", "enrollment token not found")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "internal", err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"jti": jti, "status": "revoked"})
+			return
+		}
+
+		token, err := database.EnrollmentTokenStatus(r.Context(), assertion.OrgID, jti)
+		if err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not_found", "enrollment token not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+
+		body := map[string]any{
+			"jti":          token.JTI,
+			"org_id":       token.OrgID,
+			"status":       token.Status(time.Now().UTC()),
+			"reusable":     token.Reusable,
+			"max_uses":     token.MaxUses,
+			"uses":         token.Uses,
+			"group_id":     token.GroupID,
+			"expires_at":   token.ExpiresAt.UTC().Format(time.RFC3339),
+			"last_used_at": nil,
+			"revoked_at":   nil,
+		}
+		if token.UsedAt != nil {
+			body["used_at"] = token.UsedAt.UTC().Format(time.RFC3339)
+		}
+		if token.LastUsedAt != nil {
+			body["last_used_at"] = token.LastUsedAt.UTC().Format(time.RFC3339)
+		}
+		if token.RevokedAt != nil {
+			body["revoked_at"] = token.RevokedAt.UTC().Format(time.RFC3339)
+		}
+		if device, err := database.DeviceByEnrollmentToken(r.Context(), assertion.OrgID, jti); err == nil {
+			body["device_id"] = device.DeviceID
+			body["device_common_name"] = device.CommonName
+			body["device_group"] = device.Group()
+		} else if !errors.Is(err, db.ErrDeviceNotFound) {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+
+		writeJSON(w, http.StatusOK, body)
+	}
+}
+
+// enrollmentConfigHandler returns the material a join code must carry so the
+// agent can verify the policy stream and pin the control plane's certificate:
+// the organisation's Ed25519 policy-signing public key and the control-plane CA.
+//
+// A deployment that has not configured the paths still gets a 200 with
+// warnings, so the console can render the command and explain what is missing
+// instead of failing the whole enrollment screen.
+func enrollmentConfigHandler(cfg handlerConfig) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		assertion := assertionFromContext(r)
+		if assertion == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing assertion")
+			return
+		}
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+
+		body := map[string]any{
+			"org_id":                assertion.OrgID,
+			"policy_public_key":     "",
+			"server_ca_pem":         "",
+			"server_ca_fingerprint": "",
+			"warnings":              []string{},
+		}
+		warnings := make([]string, 0, 2)
+
+		switch {
+		case cfg.PolicyKeyDir != "":
+			publicKey, err := pki.LoadOrCreatePolicySigningPublicKey(cfg.PolicyKeyDir, assertion.OrgID)
+			if err != nil {
+				warnings = append(warnings, "The organisation policy-signing key could not be loaded: "+err.Error())
+			} else {
+				body["policy_public_key"] = string(publicKey)
+			}
+		default:
+			warnings = append(warnings, "This server has no policy-signing key configured (-policy-key-dir); the agent will refuse to start unless Agent:PolicySigningPublicKey is set out of band.")
+		}
+
+		if cfg.ControlPlaneCAFile != "" {
+			pemBytes, err := os.ReadFile(cfg.ControlPlaneCAFile)
+			switch {
+			case err != nil:
+				warnings = append(warnings, "The control-plane CA could not be read: "+err.Error())
+			case len(pemBytes) == 0:
+				warnings = append(warnings, "The control-plane CA file is empty; the agent cannot pin the server certificate.")
+			default:
+				body["server_ca_pem"] = string(pemBytes)
+				if fingerprint, err := firstCertificateFingerprint(pemBytes); err == nil {
+					body["server_ca_fingerprint"] = fingerprint
+				} else {
+					warnings = append(warnings, "The control-plane CA file has no PEM certificate: "+err.Error())
+				}
+			}
+		} else {
+			warnings = append(warnings, "This server has no control-plane CA configured (-control-plane-ca-file); the agent will fall back to the system trust store instead of pinning.")
+		}
+
+		body["warnings"] = warnings
+		writeJSON(w, http.StatusOK, body)
+	}
+}
+
+// firstCertificateFingerprint returns the hex SHA-256 of the first certificate
+// in a PEM bundle. The installer accepts a join code whose fingerprint matches
+// any certificate in the bundle, so this is an integrity check rather than a
+// statement that the first block is the root.
+func firstCertificateFingerprint(pemBytes []byte) (string, error) {
+	rest := pemBytes
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			return "", errors.New("no PEM certificate block found")
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			return "", fmt.Errorf("parse certificate: %w", err)
+		}
+		sum := sha256.Sum256(block.Bytes)
+		return hex.EncodeToString(sum[:]), nil
+	}
+}
+
+// downloadsHandler serves the Windows installer from a configured directory.
+// The canonical name (HertexAgentSetup.exe) resolves to the newest versioned
+// build, so a portal URL never has to be updated when the version changes.
+func downloadsHandler(dir string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		if dir == "" {
+			http.NotFound(w, r)
+			return
+		}
+
+		name := path.Base(strings.TrimPrefix(r.URL.Path, "/downloads/"))
+		if name == "" || name == "." || name == "/" || !allowedDownloadName(name) {
+			http.NotFound(w, r)
+			return
+		}
+
+		resolved, err := resolveDownload(dir, name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(resolved)))
+		http.ServeFile(w, r, resolved)
+	}
+}
+
+func allowedDownloadName(name string) bool {
+	switch {
+	case name == "HertexAgentSetup.exe", name == "HertexAgent.msi":
+		return true
+	case strings.HasPrefix(name, "HertexAgentSetup-") && strings.HasSuffix(name, ".exe"):
+		return true
+	case strings.HasPrefix(name, "HertexAgent-") && strings.HasSuffix(name, ".msi"):
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveDownload(dir, name string) (string, error) {
+	exact := filepath.Join(dir, name)
+	if info, err := os.Stat(exact); err == nil && !info.IsDir() {
+		return exact, nil
+	}
+
+	var pattern string
+	switch name {
+	case "HertexAgentSetup.exe":
+		pattern = filepath.Join(dir, "HertexAgentSetup-*.exe")
+	case "HertexAgent.msi":
+		pattern = filepath.Join(dir, "HertexAgent-*.msi")
+	default:
+		return "", fs.ErrNotExist
+	}
+
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return "", err
+	}
+	if len(matches) == 0 {
+		return "", fs.ErrNotExist
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		left, lerr := os.Stat(matches[i])
+		right, rerr := os.Stat(matches[j])
+		if lerr != nil || rerr != nil {
+			return matches[i] > matches[j]
+		}
+		if left.ModTime().Equal(right.ModTime()) {
+			return matches[i] > matches[j]
+		}
+		return left.ModTime().After(right.ModTime())
+	})
+	return matches[0], nil
 }
 
 // deviceSubresourcePermission maps a per-device sub-resource request to the

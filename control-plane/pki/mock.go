@@ -264,20 +264,19 @@ func (m *MockSoftwareHSM) getOrCreatePolicyKey(ctx context.Context, orgID string
 		return key, nil
 	}
 
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	key, err := LoadOrCreatePolicySigningKey(m.keyDir, orgID)
 	if err != nil {
 		return nil, err
 	}
-	m.policyKeys[orgID] = priv
-	// Store public key as a valid PKIX SubjectPublicKeyInfo PEM (not raw bytes).
-	pubDER, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		return nil, err
-	}
-	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
-	_ = os.WriteFile(filepath.Join(m.keyDir, fmt.Sprintf("policy-%s.pub", orgID)), pubPEM, 0600)
+	m.policyKeys[orgID] = key
 
-	return priv, nil
+	// Keep the existing side-car public key file: operators and the admin API
+	// may look it up by path.
+	if pubPEM, err := PolicySigningPublicKeyPEM(key); err == nil {
+		_ = os.WriteFile(filepath.Join(m.keyDir, fmt.Sprintf("policy-%s.pub", orgID)), pubPEM, 0600)
+	}
+
+	return key, nil
 }
 
 func (m *MockSoftwareHSM) IssueCertificate(ctx context.Context, req *CertificateRequest) (*IssuedCertificate, error) {

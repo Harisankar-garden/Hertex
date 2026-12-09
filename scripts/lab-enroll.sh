@@ -52,16 +52,15 @@ wait_for_admin() {
 }
 
 HOST_IP="$(detect_host_ip)"
-# The compose stack serves plaintext gRPC, so the lab command uses http:// and
-# the installer's /ALLOWINSECURE=1 grid. Production uses https:// + mTLS.
+# The compose stack serves plaintext gRPC, so the lab command uses http://.
+# The join code marks that as a development-only insecure endpoint; a
+# production install uses https:// + mTLS.
 SERVER="${SERVER:-http://${HOST_IP}:50051}"
-INSECURE=0
-[[ "$SERVER" == http://* ]] && INSECURE=1
 
 wait_for_admin
 
 JTI="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-response="$(curl -fsS -X POST "$ADMIN_URL/v1/admin/tokens" \
+response="$(curl -fsS -X POST "$ADMIN_URL/v1/admin/enrollment-tokens" \
   -H 'Content-Type: application/json' \
   -d "{\"jti\":\"$JTI\",\"ttl_seconds\":$TTL_SECONDS}")"
 
@@ -75,12 +74,46 @@ PY
 [[ -n "${ORG_ID:-}" ]] || die "admin API did not return an org_id"
 [[ -n "${JTI:-}" ]] || die "admin API did not return a jti"
 
-CODE="$(python3 - "$ORG_ID" "$JTI" "$SERVER" "$EXPIRES" <<'PY'
+# The installer is served by the admin API from the host's dist/windows
+# directory. Use the LAN address (not localhost) because the command runs in
+# the Windows VM.
+DOWNLOAD_URL="${DOWNLOAD_URL:-http://${HOST_IP}:8080/downloads/HertexAgentSetup.exe}"
+DOWNLOAD_WARNING=""
+if ! curl -fsSI --max-time 3 "$DOWNLOAD_URL" >/dev/null 2>&1; then
+  DOWNLOAD_WARNING="installer not found at $DOWNLOAD_URL (run 'make agent-publish')"
+fi
+
+# The join code carries the org policy-signing key and the control-plane CA so
+# the agent verifies signed policy and pins the server without any manual file
+# copying. A server without those paths still returns warnings; embed whatever
+# is present and show the rest.
+CONFIG_JSON="$(curl -fsS "$ADMIN_URL/v1/admin/enrollment-config" || echo '{}')"
+CONFIG_WARNINGS="$(python3 - "$CONFIG_JSON" <<'PY'
+import json, sys
+try:
+    config = json.loads(sys.argv[1])
+except ValueError:
+    config = {}
+print("\n".join(config.get("warnings", [])))
+PY
+)"
+
+CODE="$(python3 - "$ORG_ID" "$JTI" "$SERVER" "$EXPIRES" "$CONFIG_JSON" <<'PY'
 import base64, json, sys
-org, jti, server, expires = sys.argv[1:5]
+org, jti, server, expires, config_raw = sys.argv[1:6]
+try:
+    config = json.loads(config_raw) if config_raw.strip() else {}
+except ValueError:
+    config = {}
 payload = {"o": org, "j": jti, "s": server}
 if expires:
     payload["e"] = expires
+if config.get("policy_public_key"):
+    payload["k"] = config["policy_public_key"]
+if config.get("server_ca_pem"):
+    payload["c"] = config["server_ca_pem"]
+if config.get("server_ca_fingerprint"):
+    payload["f"] = config["server_ca_fingerprint"]
 if server.startswith("http://"):
     payload["i"] = True
 raw = json.dumps(payload, separators=(",", ":")).encode()
@@ -94,13 +127,17 @@ echo "  admin API : $ADMIN_URL"
 echo "  server    : $SERVER"
 echo "  org       : $ORG_ID"
 echo "  expires   : ${EXPIRES:-unknown}"
+if [[ -n "$CONFIG_WARNINGS" ]]; then
+  echo "  warning   : $CONFIG_WARNINGS"
+fi
+if [[ -n "$DOWNLOAD_WARNING" ]]; then
+  echo "  warning   : $DOWNLOAD_WARNING"
+fi
 echo
 echo "Run this as Administrator in the Windows VM (one line):"
 echo
-printf 'HertexAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SERVER=%s /CODE=%s' "$SERVER" "$CODE"
-if [[ "$INSECURE" == "1" ]]; then
-  printf ' /ALLOWINSECURE=1'
-fi
+printf 'curl.exe -fsSL "%s" -o "%%TEMP%%\\hertex-setup.exe" && "%%TEMP%%\\hertex-setup.exe" /VERYSILENT /NORESTART /CODE=%s' \
+  "$DOWNLOAD_URL" "$CODE"
 echo
 echo
 echo "If port 50051 is closed, open it on this host:"

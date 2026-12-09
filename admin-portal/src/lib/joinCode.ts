@@ -1,9 +1,9 @@
 /**
  * Compact join codes for one-step agent enrollment.
  *
- * A join code bundles everything the installer needs — organisation, single-use
- * enrollment token, control-plane address and optionally the org policy-signing
- * public key — into one short, copy-pasteable string:
+ * A join code bundles everything the installer needs — organisation, enrollment
+ * token, control-plane address, the org policy-signing public key and the
+ * control-plane CA — into one short, copy-pasteable string:
  *
  *   HRTX1.<base64url(JSON)>
  *
@@ -19,7 +19,7 @@ export const JOIN_CODE_PREFIX = 'HRTX1.';
 export interface JoinCodeInput {
   /** Organisation UUID the device will enroll into. */
   orgId: string;
-  /** Single-use enrollment token (JTI) issued by the admin API. */
+  /** Enrollment token (JTI) issued by the admin API. */
   jti: string;
   /** Control-plane gRPC address, e.g. `https://192.168.1.50:50051`. */
   server: string;
@@ -27,6 +27,10 @@ export interface JoinCodeInput {
   expiresAt?: string;
   /** Organisation Ed25519 policy-signing public key (optional). */
   policyKey?: string;
+  /** Control-plane CA bundle the agent should pin (optional). */
+  caPem?: string;
+  /** Hex SHA-256 of one certificate in {@link caPem}. */
+  caFingerprint?: string;
   /** Skip TLS validation; set automatically for `http://` lab servers. */
   allowInsecure?: boolean;
 }
@@ -43,6 +47,10 @@ export interface JoinCodePayload {
   e?: string;
   /** Policy-signing public key. */
   k?: string;
+  /** Control-plane CA bundle (PEM). */
+  c?: string;
+  /** Hex SHA-256 of a certificate in {@link c}. */
+  f?: string;
   /** Allow an insecure (`http://`) control-plane address. */
   i?: boolean;
 }
@@ -75,6 +83,8 @@ export function encodeJoinCode(input: JoinCodeInput): string {
   };
   if (input.expiresAt) payload.e = input.expiresAt;
   if (input.policyKey) payload.k = input.policyKey;
+  if (input.caPem) payload.c = input.caPem;
+  if (input.caFingerprint) payload.f = input.caFingerprint;
   if (input.allowInsecure) payload.i = true;
 
   const bytes = new TextEncoder().encode(JSON.stringify(payload));

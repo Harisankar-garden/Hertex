@@ -199,10 +199,58 @@ export interface AuditEvent {
 export interface EnrollmentToken {
   jti: string;
   org_id: string;
+  /** Device group the token places a newly enrolled device in. */
+  group_id?: string;
+  /** True for a reusable fleet deployment key. */
+  reusable?: boolean;
+  /** Maximum redemptions for a fleet key; omitted means unlimited. */
+  max_uses?: number | null;
+  /** Redemptions so far. */
+  uses?: number;
   /** The single-line command the operator runs on the new endpoint. */
   command?: string;
   /** ISO timestamp after which the token expires. */
   expires_at?: string;
+}
+
+/** Material a join code needs to boot the agent with full verification. */
+export interface EnrollmentConfig {
+  org_id: string;
+  /** PEM Ed25519 public key used to verify signed policy bundles. */
+  policy_public_key: string;
+  /** PEM CA bundle the agent pins instead of the system trust store. */
+  server_ca_pem: string;
+  /** Hex SHA-256 of one certificate in {@link server_ca_pem}. */
+  server_ca_fingerprint: string;
+  /** Non-fatal problems the console should show next to the command. */
+  warnings: string[];
+}
+
+/** Lifecycle state of an enrollment token. */
+export type EnrollmentTokenState =
+  | 'active'
+  | 'used'
+  | 'expired'
+  | 'revoked'
+  | 'exhausted';
+
+/** Poll result for an enrollment token. */
+export interface EnrollmentTokenStatus {
+  jti: string;
+  org_id: string;
+  status: EnrollmentTokenState;
+  reusable?: boolean;
+  max_uses?: number | null;
+  uses?: number;
+  group_id?: string;
+  expires_at?: string;
+  used_at?: string;
+  last_used_at?: string;
+  revoked_at?: string;
+  /** The device that consumed the token, once one has. */
+  device_id?: string;
+  device_common_name?: string;
+  device_group?: string;
 }
 
 /** The newest signed Merkle root that covers the organisation's audit chain. */

@@ -1335,3 +1335,74 @@ plus the process environment would expose every organisation's DEK. The
 - **TPM command buffers are managed.** `TbsTpmClient` and `WindowsNcryptTpmKeyStore` pin `byte[]` with `GCHandle` and zero it with `CryptographicOperations.ZeroMemory`; there is no `AllocHGlobal`/`FreeHGlobal` left in the TPM path.
 - **WDAC timestamping is air-gap configurable.** `HERTEX_WDAC_TIMESTAMP_SERVER` overrides the default; setting it to an empty string omits `-TimestampServer`, so signing does not wait on an unreachable endpoint.
 - **The contract pipeline now passes.** `endpoint-agent/Contracts/device.proto` had drifted from the canonical proto; it is byte-identical again. `make contracts-validate` runs the full `scripts/validate-contracts.sh` (parity, idempotent regeneration, buf, Go/C# builds, OpenAPI).
+
+## One-Step Agent Onboarding (2026-12-08)
+
+### Problem
+
+The one-line install still made the operator retype the control-plane address,
+the join code did not carry the org policy-signing key (so a non-lab agent left
+`TryCreateValidator` with no key), the console guessed that an enrolled device
+was the machine with the same hostname, and every PC needed a fresh 15-minute
+token. The software PKI also kept the Ed25519 policy key only in memory, so a
+control-plane restart silently changed the key every endpoint was pinned to.
+
+### Design
+
+- **Join code (`HRTX1.<base64url(JSON)>`)** — payload keys `o/j/s/e/k/c/f/i`.
+  `k` is the org Ed25519 policy-signing public key, `c` the control-plane CA PEM
+  and `f` the hex SHA-256 of one certificate in `c`. The installer verifies `f`
+  before the CA becomes the pin, and PowerShell 5.1 does not use the .NET 5+
+  `ImportFromPem` API.
+- **Fleet / group keys** — `app.enrollment_tokens` gains `group_id`, `reusable`,
+  `max_uses`, `uses`, `revoked_at`, `last_used_at`. One atomic `UPDATE ...
+  RETURNING` enforces existence, expiry, revocation, single-use and the
+  `max_uses` bound, so two racing enrollments cannot both consume the last use.
+  The token's `group_id` is written into `app.devices.metadata` under `"group"`,
+  so a fleet device inherits the group's policy immediately.
+- **Persisted policy key** — `pki.LoadOrCreatePolicySigningKey` stores PKCS#8
+  Ed25519 at `policy-<org>.key` (0600) using a temp file + hard-link
+  compare-and-swap; the mock HSM and the admin API share it through
+  `-hsm-key-dir` / `-policy-key-dir`.
+- **Admin API** — `POST /v1/admin/enrollment-tokens` accepts `group_id`,
+  `reusable`, `max_uses`, `ttl_seconds`; `GET`/`DELETE
+  /v1/admin/enrollment-tokens/{jti}` reports status/uses/enrolled device and
+  revokes; `GET /v1/admin/enrollment-config` returns `policy_public_key`,
+  `server_ca_pem`, `server_ca_fingerprint` and actionable warnings when a path
+  is unconfigured; `GET /downloads/HertexAgentSetup.exe` serves the newest
+  versioned installer from `-downloads-dir`. The old `/tokens` route remains an
+  alias.
+- **Console** — `EnrollDeviceModal` detects
+  `VITE_GRPC_PUBLIC_ADDR`/`window.location.hostname`, embeds `k/c/f`, selects a
+  target group, switches between single-use and fleet, shows a single-line
+  `curl.exe` command (and a PowerShell variant), polls by `jti` until the device
+  appears, and can revoke the key.
+- **Installer** — Inno asks for one "Paste Join Code (HRTX1...)" page with a
+  base64url/JSON pre-check; `/CODE=` pre-fills and skips it. `install-agent.ps1`
+  parses `k/c/f`, verifies the CA fingerprint, writes
+  `control-plane-ca.pem` and configures `ServerCaPath`.
+
+### Verification
+
+- `go build ./...`, `go vet ./...`, `go test ./...` — PASS.
+- PostgreSQL integration (`esp-pg-int`, port 55432, non-superuser role):
+  `make integration` — PASS, including the new
+  `TestIntegrationFleetTokenEnrolsGroupAndHonoursMaxUses` (group metadata,
+  two enrollments up to `max_uses`, exhaustion, revoke, progress lookup).
+- Portal: `npx tsc -b --noEmit` — PASS; `npm test -- --run` — 59 tests PASS.
+- `make verify`, `make contracts-lint`, `make rls-fuzz` — see the gate output
+  recorded with the commit. Contract files were not changed.
+
+### Watchouts
+
+- `MockSoftwareHSM.Initialize` still regenerates the root CA (and the per-org
+  intermediate is not reloaded) on every process start (pre-existing). Join
+  codes carry the CA current at issue time; the compose lab uses `http://` so it
+  does not pin. Production uses a real PKI.
+- The CA in a join code lengthens the command; a large multi-certificate bundle
+  can approach the Windows command-line limit. Keep bundles small.
+- `-control-plane-ca-file` must point at the file the gRPC server writes
+  (`/app/keys/root-ca.crt` in compose). If the admin API is queried before the
+  server's first start, `/enrollment-config` returns a warning instead of a CA.
+- Windows wizard, fingerprint verification, `/VERYSILENT` and service
+  registration remain unproven on real hardware: `deploy/windows/README.md` §7.

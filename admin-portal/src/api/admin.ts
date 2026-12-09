@@ -6,7 +6,9 @@ import type {
   DevicePolicy,
   DeviceReport,
   DomainCatalogEntry,
+  EnrollmentConfig,
   EnrollmentToken,
+  EnrollmentTokenStatus,
   PeripheralRule,
   PolicyRules,
   PolicySummary,
@@ -173,15 +175,48 @@ export async function fetchAudit(options: RequestOptions = {}): Promise<AuditLog
 }
 
 /** Issues a single-use enrollment token for a new endpoint. */
+/** Creates an enrollment token (single-use or a reusable fleet key). */
 export function createEnrollmentToken(
-  payload: { device_hint?: string; ttl_seconds?: number } = {},
+  payload: {
+    device_hint?: string;
+    ttl_seconds?: number;
+    group_id?: string;
+    reusable?: boolean;
+    max_uses?: number;
+  } = {},
   options: RequestOptions = {},
 ): Promise<EnrollmentToken> {
-  return request<EnrollmentToken>('/tokens', {
+  return request<EnrollmentToken>('/enrollment-tokens', {
     ...options,
     method: 'POST',
     body: { jti: generateJTI(), ttl_seconds: 900, ...payload },
   });
+}
+
+/** Fetches the policy key and CA a join code must carry. */
+export function fetchEnrollmentConfig(
+  options: RequestOptions = {},
+): Promise<EnrollmentConfig> {
+  return request<EnrollmentConfig>('/enrollment-config', options);
+}
+
+/** Polls a token's lifecycle state and the device it enrolled. */
+export function fetchEnrollmentTokenStatus(
+  jti: string,
+  options: RequestOptions = {},
+): Promise<EnrollmentTokenStatus> {
+  return request<EnrollmentTokenStatus>(`/enrollment-tokens/${encodeURIComponent(jti)}`, options);
+}
+
+/** Revokes a token immediately, including a reusable fleet key. */
+export function revokeEnrollmentToken(
+  jti: string,
+  options: RequestOptions = {},
+): Promise<{ jti: string; status: string }> {
+  return request<{ jti: string; status: string }>(
+    `/enrollment-tokens/${encodeURIComponent(jti)}/revoke`,
+    { ...options, method: 'POST' },
+  );
 }
 
 /** Creates a device group. */

@@ -10,7 +10,7 @@ delivers the core vertical slice:
   spoofed-header stripping, admin RBAC, and a Gateway-signed Ed25519 assertion.
 - PostgreSQL `FORCE ROW LEVEL SECURITY` transactions using a
   transaction-local `app.current_org_id` GUC.
-- Single-use enrollment tokens, CSR-bound device certificates (7-day TTL).
+- Device enrollment tokens (single-use, or reusable and revocable fleet keys), CSR-bound device certificates (7-day TTL).
 - Canonical policy compiler, Ed25519 signing through the PKI interface, and
   AES-256-GCM per-org DEK envelope encryption at rest.
 - Append-only audit table (least-privilege grants plus a trigger that rejects
@@ -245,10 +245,21 @@ COMMIT;
 
 BEGIN;
 SELECT set_config('app.current_org_id', :'org_id', true);
+-- Single-use token:
 INSERT INTO app.enrollment_tokens (org_id, jti, device_id_hint, expires_at)
 VALUES (:'org_id', :'jti', 'laptop-001', now() + interval '30 minutes');
+-- Fleet key for a group (reusable, optional max_uses):
+INSERT INTO app.enrollment_tokens
+    (org_id, jti, group_id, reusable, max_uses, expires_at)
+VALUES (:'org_id', :'fleet_jti', 'finance-workstations', true, 50,
+        now() + interval '7 days');
 COMMIT;
 ```
+
+A fleet key must not set `device_id_hint`: every PC that redeems it would
+otherwise enroll as the same device. Reusable keys are revoked by setting
+`revoked_at`, and the device lookup for console progress reads
+`metadata->>'enrollment_jti'`.
 
 The device sends the `jti`, its `org_id`, and a TPM-resident CSR to
 `DeviceService.Enroll`. The server consumes the token atomically, issues a
@@ -401,8 +412,11 @@ challenge and verifies the device can activate it before issuing a certificate.
 - `internal/tpm/attestation.go` — `Attestor` interface (`Challenge`/`Verify`) and
   `TPMAttestor` wrapping the simulator.
 - `cmd/admin` — admin API server for organisation provisioning (`POST
-  /v1/admin/orgs`) and enrollment-token issuance (`POST /v1/admin/tokens`),
-  authenticated by the gateway's Ed25519 assertion and gated to the admin role.
+  /v1/admin/orgs`), enrollment-token issuance (`POST
+  /v1/admin/enrollment-tokens`, with `/tokens` as an alias), token status and
+  revocation (`GET`/`DELETE /v1/admin/enrollment-tokens/{jti}`), and the
+  join-code material endpoint (`GET /v1/admin/enrollment-config`), authenticated
+  by the gateway's Ed25519 assertion and gated to the admin role.
 - `internal/enrollment` — `NewServiceWithTPM` / `WithTPMAttestor` enable TPM
   attestation; without it, enrollment behaves as in CHUNK-0.4.
 

@@ -106,11 +106,11 @@ set AGENT_VERSION=1.2.3
 
 ### Setup .exe (interactive)
 
-Run `HertexAgentSetup-0.1.0-win-x64.exe` as Administrator. The wizard
-installs to `C:\Program Files\Hertex Agent`, registers both
-services, creates the Application event log sources, adds a Start Menu
-shortcut to `Agent.UI.exe`, and starts the main service (and, best-effort, the
-watchdog).
+Run `HertexAgentSetup-0.1.0-win-x64.exe` as Administrator. The wizard asks for
+one thing — the `HRTX1.…` join code from the console — and installs to
+`C:\Program Files\Hertex Agent`, registers both services, creates the
+Application event log sources, adds a Start Menu shortcut to `Agent.UI.exe`,
+and starts the main service (and, best-effort, the watchdog).
 
 ### Setup .exe (silent, for deployment tools)
 
@@ -118,15 +118,14 @@ The console's **Enroll device** dialog (or `make lab-enroll`) produces a
 one-line command with a join code:
 
 ```bat
-HertexAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
-  /SERVER=192.168.1.50 ^
-  /CODE=HRTX1.eyJvIjoiMDAwMDAwMDAt...
+HertexAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CODE=HRTX1.eyJvIjoiMDAwMDAwMDAt...
 ```
 
-`/SERVER` accepts a bare IP or hostname; `https://` and `:50051` are added when
-omitted. The join code (`HRTX1.<base64url>`) carries the organisation, the
-single-use token, the server address and, when present, the policy-signing
-public key, so nothing else is needed.
+The join code (`HRTX1.<base64url>`) carries the organisation, the token, the
+control-plane address, the policy-signing public key and the control-plane CA
+with its SHA-256 fingerprint, so no `/SERVER` is needed. A reusable fleet key
+still uses the same single-line command on every PC; it is revocable from the
+console. The join-code page is skipped when the parameter is present.
 
 The older explicit parameters still work:
 
@@ -139,11 +138,11 @@ HertexAgentSetup-0.1.0-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `SERVER` | empty | Control-plane address; scheme and `:50051` are inferred. |
-| `CODE` | empty | Join code from the console (`HRTX1.<base64url>`). |
+| `SERVER` | empty | Control-plane address; scheme and `:50051` are inferred. Optional when `CODE` is used. |
+| `CODE` | empty | Join code from the console (`HRTX1.<base64url>`); carries org, token, server, policy key and CA. |
 | `CPADDRESS` | `https://localhost:50051` | Control-plane gRPC endpoint (legacy). |
 | `ORGID` | empty | Organisation UUID (legacy). |
-| `JTI` | empty | Single-use enrollment token (legacy). |
+| `JTI` | empty | Enrollment token (legacy; reusable tokens must be issued through the API/console). |
 | `POLICYKEY` | empty | Org Ed25519 policy-signing public key (PEM/hex/base64). |
 | `KEYNAME` | `device-identity` | TPM key name. |
 | `SERVERCA` | empty | PEM file with the control-plane CA chain. |

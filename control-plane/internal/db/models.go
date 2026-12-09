@@ -18,13 +18,47 @@ var (
 	ErrOrgNotFound     = errors.New("organisation not found")
 )
 
-// EnrollmentToken is a single-use, short-lived device enrollment credential.
+// EnrollmentToken is a device enrollment credential.
+//
+// A token is single-use by default. A reusable token is a "group deployment
+// key": it may be redeemed up to MaxUses times (or without limit when MaxUses
+// is nil) until it expires or is revoked. Every redemption places the device in
+// GroupID, so a fleet rollout needs one key instead of one token per PC.
 type EnrollmentToken struct {
 	ID           string
 	OrgID        string
 	JTI          string
 	DeviceIDHint string
-	ExpiresAt    time.Time
+	// GroupID is the device group the enrolled device joins. Empty means the
+	// organisation default ("no group").
+	GroupID    string
+	Reusable   bool
+	MaxUses    *int
+	Uses       int
+	ExpiresAt  time.Time
+	CreatedAt  time.Time
+	UsedAt     *time.Time
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
+}
+
+// Status is the lifecycle state the console renders for a token.
+func (t *EnrollmentToken) Status(now time.Time) string {
+	switch {
+	case t.RevokedAt != nil:
+		return "revoked"
+	case !t.ExpiresAt.After(now):
+		return "expired"
+	case t.Reusable:
+		if t.MaxUses != nil && t.Uses >= *t.MaxUses {
+			return "exhausted"
+		}
+		return "active"
+	case t.UsedAt != nil:
+		return "used"
+	default:
+		return "active"
+	}
 }
 
 // Device is a registered endpoint within an organisation.

@@ -66,9 +66,10 @@ $eventLogSources = @($serviceName, $watchdogServiceName)
 
 # Expands a compact join code issued by the Hertex console:
 #   HRTX1.<base64url(JSON)>
-# The payload carries the organisation, the single-use enrollment token, the
-# control-plane address and (optionally) the org policy-signing public key, so
-# the operator normally passes only /CODE (or -Code).
+# The payload carries the organisation, the enrollment token, the control-plane
+# address, the org policy-signing public key (k) and the control-plane CA
+# (c) with its SHA-256 fingerprint (f), so the operator normally passes only
+# /CODE (or -Code).
 function Expand-HertexJoinCode {
     param([Parameter(Mandatory)][string]$Value)
 
@@ -88,12 +89,65 @@ function Expand-HertexJoinCode {
     return $json | ConvertFrom-Json
 }
 
+# Parses the certificates out of a PEM bundle without .NET 5's ImportFromPem,
+# which Windows PowerShell 5.1 does not have.
+function Get-CertificatesFromPem {
+    param([Parameter(Mandatory)][string]$Pem)
+
+    $certs = @()
+    $blocks = [regex]::Matches(
+        $Pem,
+        '(?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----')
+    foreach ($block in $blocks) {
+        $base64 = $block.Groups[1].Value -replace '\s', ''
+        $der = [Convert]::FromBase64String($base64)
+        $certs += New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,$der)
+    }
+    return $certs
+}
+
+# The join code pins the CA bundle to the SHA-256 of one of its certificates.
+# A bundle that was altered in transit must not become the agent's trust anchor.
+function Assert-CertificateFingerprint {
+    param([string]$Pem, [string]$Fingerprint)
+
+    if (-not $Fingerprint) { return }
+    $expected = ($Fingerprint -replace '[^0-9A-Fa-f]', '').ToLowerInvariant()
+    if ($expected.Length -ne 64) {
+        throw "The join code's CA fingerprint is not a SHA-256 hex digest."
+    }
+
+    $certs = @(Get-CertificatesFromPem -Pem $Pem)
+    if ($certs.Count -eq 0) {
+        throw "The join code's CA bundle contains no certificate."
+    }
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($cert in $certs) {
+            $actual = (($sha.ComputeHash($cert.RawData)) |
+                ForEach-Object { $_.ToString('x2') }) -join ''
+            if ($actual -eq $expected) { return }
+        }
+    }
+    finally {
+        $sha.Dispose()
+    }
+
+    throw 'The join code CA bundle does not match the fingerprint it carries.'
+}
+
+$ServerCaPem = ''
+$ServerCaFingerprint = ''
+
 if ($Code) {
     $join = Expand-HertexJoinCode -Value $Code
     if ($join.o) { $OrgId = [string]$join.o }
     if ($join.j) { $Jti = [string]$join.j }
     if ($join.s -and -not $Server) { $ControlPlaneAddress = [string]$join.s }
     if ($join.k) { $PolicyPublicKey = [string]$join.k }
+    if ($join.c) { $ServerCaPem = [string]$join.c }
+    if ($join.f) { $ServerCaFingerprint = [string]$join.f }
     if ($join.i) { $AllowInsecure = $true }
 }
 
@@ -333,6 +387,19 @@ if ($resolvedSource -ne $resolvedTarget) {
         else {
             Write-Warning "Expected payload file '$file' was not found in '$SourceDir'."
         }
+    }
+}
+
+# A join code carries the control-plane CA so the agent can pin the server
+# certificate instead of trusting the machine store. Verify the advertised
+# fingerprint before the bundle becomes the trust anchor.
+if ($ServerCaPem) {
+    Assert-CertificateFingerprint -Pem $ServerCaPem -Fingerprint $ServerCaFingerprint
+    if (-not $ServerCaPath) {
+        $ServerCaPath = Join-Path $InstallDir 'control-plane-ca.pem'
+        [System.IO.File]::WriteAllText(
+            $ServerCaPath, $ServerCaPem, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "Pinned the control-plane CA at '$ServerCaPath'."
     }
 }
 
