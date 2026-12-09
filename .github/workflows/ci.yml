@@ -1,0 +1,341 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go 1.18 (unit + PostgreSQL integration)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_DB: endpoint_security_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d endpoint_security_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.18
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.18.x'
+          cache: true
+          cache-dependency-path: |
+            contracts/proto/go/go.sum
+            control-plane/go.sum
+
+      - name: Build generated contract Go stubs
+        working-directory: contracts/proto/go
+        run: go build ./...
+
+      - name: Test PKI module
+        working-directory: control-plane/pki
+        run: go test ./...
+
+      - name: Vet and unit test control plane
+        working-directory: control-plane
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Gateway authz tests (race detector)
+        working-directory: control-plane
+        run: go test -race ./internal/gateway ./cmd/authz -count=1
+
+      - name: TPM attestation tests
+        working-directory: control-plane
+        run: go test ./internal/tpm -count=1
+
+      - name: Admin API tests
+        working-directory: control-plane
+        run: go test ./cmd/admin -count=1
+
+      - name: Policy engine tests (race detector)
+        working-directory: control-plane
+        run: go test -race ./internal/policy -count=1
+
+      - name: Connection manager tests (race detector)
+        working-directory: control-plane
+        run: go test -race ./internal/connmgr -count=1
+
+      - name: Merkle tree tests (race detector)
+        working-directory: control-plane
+        run: go test -race ./internal/merkle -count=1
+
+      - name: PostgreSQL integration tests + RLS fuzz (100 orgs / 10k requests)
+        working-directory: control-plane
+        env:
+          TEST_ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/endpoint_security_test?sslmode=disable
+          TEST_DATABASE_URL: postgres://endpoint_cp_test:endpoint_cp_test@127.0.0.1:5432/endpoint_security_test?sslmode=disable
+          TEST_MIGRATIONS_DIR: ${{ github.workspace }}/control-plane/migrations
+          RLS_FUZZ_ORGS: '100'
+          RLS_FUZZ_REQUESTS: '10000'
+        run: go test ./internal/db -run Integration -v -count=1
+
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.18
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.18.x'
+          cache: true
+          cache-dependency-path: |
+            contracts/proto/go/go.sum
+            control-plane/go.sum
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v4
+        with:
+          # Pinned to the version verified locally against this Go 1.18 module.
+          version: v1.55.2
+          working-directory: control-plane
+          args: --timeout=5m
+
+  contracts:
+    name: Contract lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install buf
+        uses: bufbuild/buf-setup-action@v1
+
+      - name: Lint Protobuf contracts
+        run: |
+          if [ -f buf.yaml ]; then
+            buf lint
+          else
+            echo "buf.yaml is not present yet; skipping buf lint."
+          fi
+
+      - name: Validate OpenAPI contract
+        run: |
+          if [ -f contracts/openapi/admin.yaml ]; then
+            # Validate the document against Redocly's minimal ruleset. The full
+            # recommended ruleset requires OIDC security schemes that are not
+            # introduced until CHUNK-1.2, so keep this check structural.
+            npx --yes @redocly/cli@latest lint --extends minimal contracts/openapi/admin.yaml
+          else
+            echo "contracts/openapi/admin.yaml is not present; skipping OpenAPI lint."
+          fi
+
+  dotnet:
+    name: .NET 8 endpoint agent (TPM simulator gate)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build endpoint-agent solution with warnings as errors
+        run: dotnet build endpoint-agent/EndpointAgent.sln -warnaserror
+
+      - name: Test TPM non-exportability and NV rollback rejection
+        run: dotnet test endpoint-agent/EndpointAgent.sln -warnaserror --no-build
+
+  envoy:
+    name: Envoy config validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate deploy/envoy/envoy.yaml
+        run: bash scripts/validate-envoy.sh
+
+  windows:
+    name: Windows agent (build, test, packaging)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # The Windows paths of the agent (the TPM probe, the certificate store,
+      # the watchdog host) are only compiled and executed on Windows, so the
+      # Linux job cannot see them.
+      - name: Build endpoint-agent solution with warnings as errors
+        run: dotnet build endpoint-agent/EndpointAgent.sln -warnaserror
+
+      - name: Run the endpoint-agent test suite
+        run: dotnet test endpoint-agent/EndpointAgent.sln -warnaserror --no-build
+
+      # The deployment scripts declare "#Requires -Version 5.1", so they have
+      # to parse under Windows PowerShell as well as under pwsh.
+      - name: Parse the deployment scripts with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $failed = $false
+          foreach ($file in @(
+              'deploy/windows/install-agent.ps1',
+              'deploy/windows/uninstall-agent.ps1',
+              'deploy/windows/sign-release.ps1')) {
+              $errors = $null
+              $tokens = $null
+              $null = [System.Management.Automation.Language.Parser]::ParseFile(
+                  (Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
+              if ($errors.Count -gt 0) {
+                  $failed = $true
+                  foreach ($error in $errors) { Write-Host "$file : $($error.Message)" }
+              }
+              else {
+                  Write-Host "parsed $file"
+              }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Parse the deployment scripts with PowerShell 7
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($file in @(
+              'deploy/windows/install-agent.ps1',
+              'deploy/windows/uninstall-agent.ps1',
+              'deploy/windows/sign-release.ps1')) {
+              $errors = $null
+              $tokens = $null
+              $null = [System.Management.Automation.Language.Parser]::ParseFile(
+                  (Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
+              if ($errors.Count -gt 0) {
+                  $failed = $true
+                  foreach ($error in $errors) { Write-Host "$file : $($error.Message)" }
+              }
+              else {
+                  Write-Host "parsed $file"
+              }
+          }
+          if ($failed) { exit 1 }
+
+      # The publish profile is what produces the shipped single-file payload.
+      - name: Publish the win-x64 payload
+        run: |
+          foreach ($project in @('Agent.Service', 'Agent.UI', 'Agent.Watchdog')) {
+              dotnet publish "endpoint-agent/$project/$project.csproj" `
+                  -c Release `
+                  -p:PublishProfile=win-x64 `
+                  -o "dist/windows/$project" `
+                  --nologo
+          }
+
+      - name: Check the published payload layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          for exe in Agent.Service Agent.UI Agent.Watchdog; do
+            test -f "dist/windows/$exe/$exe.exe" || {
+              echo "missing dist/windows/$exe/$exe.exe" >&2
+              exit 1
+            }
+          done
+          echo "published payload layout is correct"
+
+      # The publisher writes the integrity manifest the installer verifies and
+      # the watchdog re-checks after installation. Running the real publisher
+      # here proves the shipped manifest matches the shipped binaries.
+      - name: Publish the portable payload and check its integrity manifest
+        shell: pwsh
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass `
+              -File scripts\publish-windows.ps1
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "publish-windows.ps1 failed with $LASTEXITCODE"
+            exit 1
+          }
+
+          $appDir = Join-Path $PWD 'dist\windows\app'
+          $manifestPath = Join-Path $appDir 'agent-integrity.json'
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            Write-Error "the publisher did not write agent-integrity.json"
+            exit 1
+          }
+
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          if ($manifest.version -ne 1) {
+            Write-Error "unexpected integrity manifest version $($manifest.version)"
+            exit 1
+          }
+          if ($manifest.files.Count -ne 3) {
+            Write-Error "the integrity manifest pins $($manifest.files.Count) files, expected 3"
+            exit 1
+          }
+
+          foreach ($entry in $manifest.files) {
+            $path = Join-Path $appDir $entry.file_name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              Write-Error "the integrity manifest names a missing file: $($entry.file_name)"
+              exit 1
+            }
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+            if ($actual -ne $entry.sha256.ToLowerInvariant()) {
+              Write-Error "the integrity manifest does not match $($entry.file_name)"
+              exit 1
+            }
+            $size = (Get-Item -LiteralPath $path).Length
+            if ($size -ne $entry.size_bytes) {
+              Write-Error "the integrity manifest has the wrong size for $($entry.file_name)"
+              exit 1
+            }
+          }
+          Write-Host "the integrity manifest matches the published binaries"
+
+      # Agent.UI.exe is a GUI-subsystem executable, so its --describe output
+      # only appears when the standard handle is usable. Redirecting it to a
+      # file proves both that the binary starts and that it can answer an
+      # operator's question without a console window of its own.
+      - name: Check that the published UI describes itself
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'ui-describe.txt'
+          $err = Join-Path $env:RUNNER_TEMP 'ui-describe.err.txt'
+          $process = Start-Process `
+              -FilePath 'dist\windows\Agent.UI\Agent.UI.exe' `
+              -ArgumentList '--describe' `
+              -Wait -PassThru `
+              -RedirectStandardOutput $out `
+              -RedirectStandardError $err
+          if ($process.ExitCode -ne 0) {
+            Write-Error "Agent.UI.exe --describe exited with $($process.ExitCode)"
+            Get-Content $err -ErrorAction SilentlyContinue | Write-Host
+            exit 1
+          }
+          $text = Get-Content $out -Raw
+          Write-Host $text
+          foreach ($needle in @('EndpointAgent.UI', 'endpoint_user_', 'endpoint_admin_')) {
+            if ($text -notmatch [regex]::Escape($needle)) {
+              Write-Error "Agent.UI.exe --describe did not report '$needle'"
+              exit 1
+            }
+          }
+          echo "the published UI describes itself"
