@@ -198,6 +198,7 @@ type ConnectionManager struct {
 	stopCh        chan struct{}
 	done          chan struct{}
 	cancel        context.CancelFunc
+	stopOnce      sync.Once
 }
 
 // PolicyPushClient is the client-side stream interface for policy push.
@@ -278,18 +279,29 @@ func (cm *ConnectionManager) Start(ctx context.Context) {
 	}
 }
 
-// Stop halts the connection manager.
+// Stop halts the connection manager. It is safe to call more than once.
 func (cm *ConnectionManager) Stop() {
-	close(cm.stopCh)
-	if cm.cancel != nil {
-		cm.cancel()
+	cm.stopOnce.Do(func() { close(cm.stopCh) })
+
+	// runStream publishes its cancel function from another goroutine, so the
+	// pointer is read under the same mutex it is written with. Without this the
+	// race detector (and, in principle, a stale read) sees Stop calling a cancel
+	// function the stream goroutine is still installing.
+	cm.mu.Lock()
+	cancel := cm.cancel
+	cm.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
+
 	<-cm.done
 }
 
 func (cm *ConnectionManager) runStream(ctx context.Context, client PolicyPushClient) {
 	ctx, cancel := context.WithCancel(ctx)
+	cm.mu.Lock()
 	cm.cancel = cancel
+	cm.mu.Unlock()
 	defer func() {
 		cancel()
 		_ = client.CloseSend()

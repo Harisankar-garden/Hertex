@@ -29,7 +29,11 @@ public sealed class EventQueue : IDisposable
         var dir = Path.GetDirectoryName(databasePath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-        _db = new SqliteConnection($"Data Source={databasePath}");
+        // Pooling is disabled deliberately. The agent keeps one long-lived
+        // connection, and a pooled connection survives Dispose and keeps the
+        // database file handle open, so on Windows the file cannot be deleted
+        // or replaced after the queue is disposed.
+        _db = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         _db.Open();
 
         using var pragma = _db.CreateCommand();
