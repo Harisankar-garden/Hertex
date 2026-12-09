@@ -144,8 +144,9 @@ public sealed class WindowsWfpAdapterTests
 
         var plan = WfpFilterPlanner.Build(policy, resolver);
 
-        // Control-plane, loopback v4, loopback v6, policy, deny v4, deny v6.
-        Assert.Equal(6, plan.Filters.Count);
+        // Control-plane, loopback v4, loopback v6, DNS (v4/v6 × UDP/TCP),
+        // policy, deny v4, deny v6.
+        Assert.Equal(10, plan.Filters.Count);
 
         var control = plan.Filters.Single(
             f => f.Name.Contains("control-plane", StringComparison.Ordinal));
@@ -218,6 +219,36 @@ public sealed class WindowsWfpAdapterTests
         Assert.Equal(WfpConditionKind.RemoteAddressV6, v6Address.Kind);
         Assert.Equal("::1", v6Address.Address);
         Assert.Equal(128, v6Address.PrefixLength);
+    }
+
+    [Fact]
+    public void Planner_AlwaysAllowsDnsAtTheControlPlaneTier()
+    {
+        // Once the default deny is installed, a later policy update still has
+        // to resolve the host names it allows. Without an explicit DNS permit
+        // that resolution would be blocked and the update would fail closed.
+        var plan = WfpFilterPlanner.Build(MakePolicy(), ResolverFor(("cp.example.com", "10.0.0.1")));
+
+        var dns = plan.Filters
+            .Where(f => f.Name.Contains("dns", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Equal(4, dns.Count);
+        Assert.All(dns, f => Assert.Equal(WfpFilterPlanner.ControlPlaneWeight, f.Weight));
+        Assert.All(dns, f => Assert.Equal(WfpFilterAction.Permit, f.Action));
+
+        foreach (var layer in new[] { WfpLayer.AleAuthConnectV4, WfpLayer.AleAuthConnectV6 })
+        {
+            foreach (var protocol in new[] { 6, 17 })
+            {
+                var filter = Assert.Single(dns, f =>
+                    f.Layer == layer
+                    && f.Conditions.Any(c => c.Kind == WfpConditionKind.Protocol && c.Protocol == protocol));
+
+                var port = Assert.Single(filter.Conditions, c => c.Kind == WfpConditionKind.RemotePort);
+                Assert.Equal(53, port.Port);
+            }
+        }
     }
 
     [Fact]
@@ -414,7 +445,7 @@ public sealed class WindowsWfpAdapterTests
         Assert.True(engine.SubLayerPresent);
         Assert.Equal(WindowsWfpAdapter.SubLayerKey, engine.SubLayerKey);
         Assert.Equal(WfpFilterPlanner.SubLayerWeight, engine.SubLayerWeight);
-        Assert.Equal(6, engine.Filters.Count);
+        Assert.Equal(10, engine.Filters.Count);
     }
 
     [Fact]
@@ -431,7 +462,7 @@ public sealed class WindowsWfpAdapterTests
         adapter.Apply(MakePolicy(new NetworkRule("github.com", 443, "tcp")));
 
         Assert.Contains(WindowsWfpAdapter.SubLayerKey, engine.RemovedSubLayers);
-        Assert.Equal(6, engine.Filters.Count);
+        Assert.Equal(10, engine.Filters.Count);
         Assert.Equal(1, engine.CommitCount);
     }
 
@@ -621,6 +652,23 @@ public sealed class WfpInteropTests
         Assert.Equal(typeof(void), method!.ReturnType);
         var parameter = Assert.Single(method.GetParameters());
         Assert.Equal(typeof(IntPtr).MakeByRefType(), parameter.ParameterType);
+    }
+
+    [Fact]
+    public void SubLayerRead_UsesTheSdkEntryPoint()
+    {
+        // The SDK exports FwpmSubLayerGetByKey0. A declaration named
+        // FwpmSubLayerByKey0 compiles but throws EntryPointNotFoundException on
+        // the first policy apply, which only shows up on a real Windows host.
+        var method = typeof(WfpNative).GetMethod(
+            nameof(WfpNative.FwpmSubLayerGetByKey0),
+            BindingFlags.Public | BindingFlags.Static);
+
+        Assert.NotNull(method);
+        var entry = method!.GetCustomAttribute<DllImportAttribute>();
+        Assert.NotNull(entry);
+        Assert.Equal("FwpmSubLayerGetByKey0", entry!.EntryPoint);
+        Assert.Equal("fwpuclnt.dll", entry.Value);
     }
 
     [Fact]

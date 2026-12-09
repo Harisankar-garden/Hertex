@@ -1,0 +1,108 @@
+{{- if .Values.admin.enabled }}
+{{- if and .Values.admin.policyKeyDir (not .Values.pki.softwareHSM.existingClaim) }}
+{{- fail "admin.policyKeyDir requires pki.softwareHSM.existingClaim so the gRPC server and the admin API share the same policy-signing key" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-admin
+  labels:
+    app: endpoint-security
+    component: admin
+spec:
+  replicas: {{ .Values.admin.replicaCount }}
+  selector:
+    matchLabels:
+      app: endpoint-security
+      component: admin
+  template:
+    metadata:
+      labels:
+        app: endpoint-security
+        component: admin
+    spec:
+      containers:
+        - name: admin
+          # The image entrypoint is the gRPC server; command selects the admin
+          # binary and args are its CLI flags.
+          command: ["/usr/local/bin/admin"]
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "-listen=:{{ .Values.service.adminPort }}"
+            - "-db-host={{ .Values.postgresql.host }}"
+            - "-db-port={{ .Values.postgresql.port }}"
+            - "-db-name={{ .Values.postgresql.database }}"
+            - "-db-user=$(DB_USER)"
+            - "-db-password=$(DB_PASSWORD)"
+            - "-db-sslmode={{ .Values.postgresql.sslMode }}"
+            - "-assertion-public-key-file={{ .Values.admin.assertionPublicKeyPath }}"
+            {{- if .Values.admin.downloadsDir }}
+            - "-downloads-dir={{ .Values.admin.downloadsDir }}"
+            {{- end }}
+            {{- if .Values.admin.policyKeyDir }}
+            - "-policy-key-dir={{ .Values.admin.policyKeyDir }}"
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - "-control-plane-ca-file={{ .Values.tls.caFile }}"
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.adminPort }}
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgresql.existingSecret }}
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgresql.existingSecret }}
+                  key: password
+          resources:
+            {{- toYaml .Values.admin.resources | nindent 12 }}
+          volumeMounts:
+            - name: assertion-public
+              mountPath: {{ .Values.admin.assertionPublicKeyPath }}
+              subPath: assertion-public.pem
+              readOnly: true
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/tls
+              readOnly: true
+            {{- end }}
+            {{- if and .Values.admin.policyKeyDir .Values.pki.softwareHSM.existingClaim }}
+            - name: policy-keys
+              mountPath: {{ .Values.admin.policyKeyDir }}
+            {{- end }}
+            {{- if and .Values.admin.downloadsDir .Values.admin.downloadsClaim }}
+            - name: downloads
+              mountPath: {{ .Values.admin.downloadsDir }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: assertion-public
+          secret:
+            secretName: {{ .Values.assertion.existingSecret }}
+            items:
+              - key: {{ .Values.assertion.publicKeyKey }}
+                path: assertion-public.pem
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+        {{- end }}
+        {{- if and .Values.admin.policyKeyDir .Values.pki.softwareHSM.existingClaim }}
+        # The policy-signing key is written by the server's software HSM and
+        # read by the admin API, so both pods must mount the SAME claim.
+        - name: policy-keys
+          persistentVolumeClaim:
+            claimName: {{ .Values.pki.softwareHSM.existingClaim }}
+        {{- end }}
+        {{- if and .Values.admin.downloadsDir .Values.admin.downloadsClaim }}
+        - name: downloads
+          persistentVolumeClaim:
+            claimName: {{ .Values.admin.downloadsClaim }}
+        {{- end }}
+{{- end }}

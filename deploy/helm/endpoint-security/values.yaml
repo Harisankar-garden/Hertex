@@ -1,5 +1,8 @@
 # Default values for hertex.
-replicaCount: 2
+# The software PKI backend writes its CA into one key directory, so a second
+# replica would generate a different CA. Run one replica unless the keys live on
+# a shared ReadWriteMany claim (pki.softwareHSM.existingClaim).
+replicaCount: 1
 
 image:
   repository: endpoint-security/control-plane
@@ -20,9 +23,16 @@ postgresql:
   existingSecret: endpoint-security-db
 
 pki:
-  backend: software-hsm  # or: cloud-kms, pkcs11
+  # cmd/server accepts "software" today; other backends fail closed.
+  backend: software  # or: cloud-kms, pkcs11 (not implemented yet)
+  # DEK wrapping backend: local or aws (see -kms-backend in cmd/server).
+  kmsBackend: local
   softwareHSM:
-    keyDir: /var/lib/endpoint-security/keys
+    keyDir: /app/keys
+    # The policy-signing key must survive a restart and be shared by the
+    # server (writer) and admin API (reader). Supply a ReadWriteMany PVC name;
+    # when empty the key is ephemeral per pod (development only).
+    existingClaim: ""
   # Cloud KMS config (SaaS)
   cloudKMS:
     provider: ""  # aws, gcp, azure
@@ -37,6 +47,59 @@ tls:
   certFile: /etc/tls/server.crt
   keyFile: /etc/tls/server.key
   caFile: /etc/tls/ca.crt
+  # Secret holding server.crt, server.key and ca.crt.
+  existingSecret: endpoint-security-tls
+
+assertion:
+  # Secret holding the gateway Ed25519 assertion key pair. The admin API gets
+  # the public half, the authz service the private half.
+  existingSecret: endpoint-security-assertion
+  publicKeyKey: assertion-public.pem
+  privateKeyKey: assertion-private.pem
+
+admin:
+  enabled: true
+  replicaCount: 2
+  # Where the admin API finds the gateway assertion public key (mounted from
+  # assertion.existingSecret).
+  assertionPublicKeyPath: /etc/hertex/assertion-public.pem
+  # Serve HertexAgentSetup.exe from this directory. Mount a claim with
+  # downloadsClaim; empty disables downloads.
+  downloadsDir: ""
+  downloadsClaim: ""
+  # Read the policy-signing key the server wrote. Set this to
+  # pki.softwareHSM.keyDir AND supply pki.softwareHSM.existingClaim, otherwise
+  # the two pods hold different keys and the admin API would sign join codes
+  # the agent cannot verify. Empty disables join-code policy keys.
+  policyKeyDir: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+authz:
+  enabled: true
+  replicaCount: 2
+  port: 9191
+  # Where the authz service finds the assertion private key (mounted from
+  # assertion.existingSecret).
+  assertionKeyPath: /etc/hertex/assertion-private.pem
+  trustXFCC: false
+  # Optional PEM bundle of trusted device client CAs (single-tenant fallback).
+  deviceCAFile: ""
+  tlsCertFile: /etc/authz-tls/server.crt
+  tlsKeyFile: /etc/authz-tls/server.key
+  tlsCAFile: /etc/authz-tls/ca.crt
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 gateway:
   envoy:

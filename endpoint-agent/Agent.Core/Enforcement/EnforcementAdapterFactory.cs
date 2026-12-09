@@ -20,6 +20,20 @@ namespace EndpointAgent.Core.Enforcement;
 /// </summary>
 public static class EnforcementAdapterFactory
 {
+    /// <summary>
+    /// Creates a teardown session that removes every enforcement control the
+    /// agent may have installed. It is used by the uninstaller
+    /// (<c>Agent.Service.exe --cleanup</c>) so removing the product does not
+    /// leave a machine with a dangling network deny, blocked USB ports or an
+    /// application-control policy.
+    /// </summary>
+    /// <param name="events">
+    /// Receives the enforcement events the adapters raise. Defaults to a sink
+    /// that discards them.
+    /// </param>
+    public static CleanupSession CreateCleanupSession(IEnforcementEventSink? events = null) =>
+        new(Create(events));
+
     /// <summary>Creates the ordered adapter set for this host.</summary>
     /// <param name="events">
     /// Receives the enforcement events the adapters raise. Defaults to a sink
@@ -63,4 +77,60 @@ public static class EnforcementAdapterFactory
         OperatingSystem.IsWindows()
             ? new WindowsAppControlAdapter(events: events)
             : new SimulatedAppControlAdapter();
+}
+
+/// <summary>
+/// Removes every enforcement control the agent installed.
+///
+/// The session runs the adapters' <see cref="IEnforcementAdapter.Rollback"/>
+/// path with an exempt policy, which is the same path a policy change uses:
+/// the WFP sub-layer is deleted by key, the agent's WDAC policy is removed and
+/// removable devices are restored. Every adapter is torn down even when an
+/// earlier one fails, and the failures are returned instead of thrown so the
+/// uninstaller can report them and still delete the service.
+/// </summary>
+public sealed class CleanupSession : IDisposable
+{
+    private readonly IReadOnlyList<IEnforcementAdapter> _adapters;
+
+    internal CleanupSession(IReadOnlyList<IEnforcementAdapter> adapters)
+    {
+        ArgumentNullException.ThrowIfNull(adapters);
+        _adapters = adapters;
+    }
+
+    /// <summary>
+    /// Tears down every adapter. Returns one message per adapter that failed;
+    /// an empty list means the teardown was clean.
+    /// </summary>
+    public IReadOnlyList<string> RollbackAll()
+    {
+        var failures = new List<string>();
+        foreach (var adapter in _adapters)
+        {
+            try
+            {
+                // Cleanup, not Rollback: the uninstaller runs in a fresh
+                // process, so there is no in-memory apply to roll back. The
+                // default interface implementation falls back to Rollback for
+                // adapters that do not override it.
+                adapter.Cleanup();
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{adapter.Name}: {ex.Message}");
+            }
+        }
+
+        return failures;
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        foreach (var adapter in _adapters)
+        {
+            (adapter as IDisposable)?.Dispose();
+        }
+    }
 }

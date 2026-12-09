@@ -117,6 +117,28 @@ public sealed class EnforcementAdapterFactoryTests
         });
     }
 
+    [Fact]
+    public void CleanupSession_RollsBackEveryAdapterAndReportsFailures()
+    {
+        // The uninstaller tears down WFP, WDAC and USB in one pass. One
+        // adapter failing must not stop the others, and the failure must be
+        // reported so the operator can see what was left behind.
+        var rolledBack = new List<string>();
+        var adapters = new IEnforcementAdapter[]
+        {
+            new RecordingAdapter("network", rolledBack),
+            new RecordingAdapter("appcontrol", rolledBack) { ThrowOnRollback = true },
+            new RecordingAdapter("usb", rolledBack),
+        };
+
+        using var session = new CleanupSession(adapters);
+        var failures = session.RollbackAll();
+
+        Assert.Equal(["network", "appcontrol", "usb"], rolledBack);
+        var failure = Assert.Single(failures);
+        Assert.Contains("appcontrol", failure, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// Reads the event sink an adapter was constructed with. The field is
     /// private on purpose; the test only needs to prove that the factory
@@ -139,6 +161,36 @@ public sealed class EnforcementAdapterFactoryTests
         public List<AuditEvent> Events { get; } = [];
 
         public void Emit(AuditEvent auditEvent) => Events.Add(auditEvent);
+    }
+
+    private sealed class RecordingAdapter : IEnforcementAdapter
+    {
+        private readonly List<string> _log;
+
+        public RecordingAdapter(string name, List<string> log)
+        {
+            Name = name;
+            _log = log;
+        }
+
+        public string Name { get; }
+
+        public bool ThrowOnRollback { get; init; }
+
+        public string? DryRun(PolicyDocument policy) => null;
+
+        public void Apply(PolicyDocument policy)
+        {
+        }
+
+        public void Rollback(PolicyDocument policy)
+        {
+            _log.Add(Name);
+            if (ThrowOnRollback)
+            {
+                throw new InvalidOperationException("rollback exploded");
+            }
+        }
     }
 }
 

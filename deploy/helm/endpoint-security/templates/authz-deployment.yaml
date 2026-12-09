@@ -1,0 +1,67 @@
+{{- if .Values.authz.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-authz
+  labels:
+    app: endpoint-security
+    component: authz
+spec:
+  replicas: {{ .Values.authz.replicaCount }}
+  selector:
+    matchLabels:
+      app: endpoint-security
+      component: authz
+  template:
+    metadata:
+      labels:
+        app: endpoint-security
+        component: authz
+    spec:
+      containers:
+        - name: authz
+          command: ["/usr/local/bin/authz"]
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "-listen=:{{ .Values.authz.port }}"
+            - "-assertion-key-file={{ .Values.authz.assertionKeyPath }}"
+            {{- if .Values.authz.trustXFCC }}
+            - "-trust-xfcc"
+            {{- end }}
+            {{- if .Values.authz.deviceCAFile }}
+            - "-device-ca-file={{ .Values.authz.deviceCAFile }}"
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - "-tls-cert={{ .Values.authz.tlsCertFile }}"
+            - "-tls-key={{ .Values.authz.tlsKeyFile }}"
+            - "-tls-ca={{ .Values.authz.tlsCAFile }}"
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.authz.port }}
+          resources:
+            {{- toYaml .Values.authz.resources | nindent 12 }}
+          volumeMounts:
+            - name: assertion-private
+              mountPath: {{ .Values.authz.assertionKeyPath }}
+              subPath: assertion-private.pem
+              readOnly: true
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/authz-tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: assertion-private
+          secret:
+            secretName: {{ .Values.assertion.existingSecret }}
+            items:
+              - key: {{ .Values.assertion.privateKeyKey }}
+                path: assertion-private.pem
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+        {{- end }}
+{{- end }}

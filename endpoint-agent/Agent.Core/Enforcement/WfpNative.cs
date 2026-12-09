@@ -399,8 +399,14 @@ internal static class WfpNative
     public static extern uint FwpmSubLayerDeleteByKey0(IntPtr engineHandle, ref Guid key);
 
     /// <summary>Reads a sub-layer. The result must be released with <see cref="FwpmFreeMemory0"/>.</summary>
-    [DllImport(Library, ExactSpelling = true)]
-    public static extern uint FwpmSubLayerByKey0(
+    /// <remarks>
+    /// The export is <c>FwpmSubLayerGetByKey0</c>. A declaration named
+    /// <c>FwpmSubLayerByKey0</c> compiles but throws
+    /// <see cref="EntryPointNotFoundException"/> the first time a policy is
+    /// applied on Windows, so the name is pinned by a test.
+    /// </remarks>
+    [DllImport(Library, ExactSpelling = true, EntryPoint = "FwpmSubLayerGetByKey0")]
+    public static extern uint FwpmSubLayerGetByKey0(
         IntPtr engineHandle,
         ref Guid key,
         out IntPtr subLayer);
@@ -577,7 +583,7 @@ internal sealed class NativeWfpEngine : IWfpEngine
     /// <inheritdoc />
     public bool SubLayerExists(Guid key)
     {
-        var result = WfpNative.FwpmSubLayerByKey0(_engine, ref key, out var subLayer);
+        var result = WfpNative.FwpmSubLayerGetByKey0(_engine, ref key, out var subLayer);
         if (subLayer != IntPtr.Zero)
         {
             WfpNative.FwpmFreeMemory0(ref subLayer);

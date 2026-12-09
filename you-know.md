@@ -196,6 +196,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 23 | **Working container stack** — `docker compose up --build` brings up PostgreSQL, migrations, the demo seed, the gRPC control plane, the admin HTTP API, and the Nginx-served portal; `/v1/admin` is proxied from the portal to the API | `docker compose build`/`up` verified; `curl` checks for `/healthz`, `/v1/admin/session`, and the portal proxy all return 200 | this branch |
 | 24 | **Dependency vulnerability scan** — `make vulncheck` runs govulncheck, `npm audit`, and NuGet; the portal and NuGet findings were fixed (react-router 7.18.7, SQLitePCLRaw 2.1.14) | 0 production npm advisories, 0 vulnerable NuGet packages; Go findings documented as host-toolchain/module-pin items | this branch |
 | 25 | **One-step onboarding** — the console's Enroll dialog issues single-use or reusable/revocable fleet keys, embeds the policy key + control-plane CA in `HRTX1`, detects the server address, assigns the target group, and polls the token until the device connects; the admin API serves `/downloads/HertexAgentSetup.exe`; the Inno wizard asks for one join code and skips the page for `/CODE=` | Go unit + PostgreSQL integration tests (fleet max-uses/revocation/group metadata), 59 portal tests, Inno/PowerShell 5.1-compatible parsing | this branch |
+| 26 | **Windows runtime + lifecycle hardening** — corrected WFP/CNG entry points (`FwpmSubLayerGetByKey0`, `NCryptCreatePersistedKey` key name, `NCryptFreeObject`), always-allow DNS permits so a policy update can still resolve, Windows PKCS#12 client-cert re-import for SChannel, `Agent.Service.exe --cleanup` teardown (WFP/WDAC/USB) wired into the Inno and PowerShell uninstallers, integrity check before an in-place upgrade stops services, and a Helm chart that passes the binaries' real CLI flags with admin/authz Deployments | 6 new interop/planner/cleanup/mTLS .NET tests (455 total), Helm YAML structure check, `make verify` / `make admin-test` / `make contracts-lint` | this branch |
 
 ### 3.2 Implemented but **not proven on real Windows hardware** (needs a Windows VM)
 
@@ -206,7 +207,7 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 17 | 2C.2/2C.3/2C.4 WDAC install / audit mode / rollback | CI-policy XML schema, `ConvertFrom-CIPolicy`, policy signing, `CiTool` CLI contract |
 | 18 | 3.3 prove a *real* block emits the event | real block → event → console Audit Log on a real PC |
 | 19 | 4.5 `WindowsTpmProvider` | needs a TPM-equipped VM |
-| 20 | 7.1 / 7.2 installer + watchdog SCM behaviour | install, recovery, peer-start, service startup |
+| 20 | 7.1 / 7.2 installer + watchdog SCM behaviour | install, **in-place upgrade (locked binaries, service stop/restart)**, **uninstall `--cleanup` teardown of WFP/WDAC/USB**, recovery, peer-start, service startup |
 | 21 | 7.4 code signing | real `signtool.exe`, real certificate, real TSA, `/pa` trust chain |
 | 22 | 7.5 Event Log source registration | `New-EventLog` / `eventcreate.exe` fallback on a real box |
 | 23 | 8.5 full end-to-end on a Windows VM | install → enroll → policy → block → audit row → revoke |
@@ -281,11 +282,13 @@ docker compose up --build   # full local stack: http://localhost:3000
 cd admin-portal && npx tsc -b --noEmit && npm run build && npm test -- --run
 ```
 
-Current numbers: **449 .NET tests passing**, **59 portal tests passing**, all Go
+Current numbers: **455 .NET tests passing**, **59 portal tests passing**, all Go
 packages green, contracts valid, lint clean. `make verify` also builds
 `Agent.Core` for `win-x64` in Release so the Windows P/Invoke surface is
 compiled for the shipped runtime on every gate. The WFP interop tests pin the
-SDK struct layouts and the `FwpmFreeMemory0` pointer ABI. The PostgreSQL integration suite
+SDK struct layouts, the `FwpmFreeMemory0` pointer ABI and the
+`FwpmSubLayerGetByKey0` entry point; the CNG tests pin the TPM key-store
+signatures. The PostgreSQL integration suite
 (`make integration`) and the RLS fuzz gate (`make rls-fuzz`) also pass against
 a real PostgreSQL 14. `npm audit --omit=dev` and the NuGet vulnerable-package
 scan are clean; the Go scan reports only host-toolchain / pinned-module issues

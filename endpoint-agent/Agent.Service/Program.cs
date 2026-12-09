@@ -1,3 +1,4 @@
+using EndpointAgent.Core.Enforcement;
 using EndpointAgent.Service;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -22,6 +23,44 @@ if (args.Contains("--describe", StringComparer.Ordinal))
     Console.WriteLine($"  User IPC pipe:     {EndpointAgent.Core.Ipc.IpcPipeNames.UserPipeName(EndpointAgent.Core.Ipc.IpcPipeNames.ResolvePipeId())}");
     Console.WriteLine($"  Admin IPC pipe:    {EndpointAgent.Core.Ipc.IpcPipeNames.AdminPipeName(EndpointAgent.Core.Ipc.IpcPipeNames.ResolvePipeId())}");
     Console.WriteLine($"  Heartbeat file:    {Path.Combine(AppContext.BaseDirectory, EndpointAgent.Core.Watchdog.AgentHeartbeat.FileName)}");
+    return;
+}
+
+// The uninstaller runs this before the service registration is deleted. It
+// reverses every enforcement control the agent may have installed (the WFP
+// sub-layer, the agent's WDAC policy, blocked/read-only removable devices) so
+// uninstalling the product does not leave the machine with a dangling network
+// deny or blocked ports. The teardown is best-effort per adapter: one failure
+// is reported but does not stop the others, and the process exits non-zero only
+// so the uninstaller can surface the message.
+if (args.Contains("--cleanup", StringComparer.Ordinal))
+{
+    Console.WriteLine("Hertex Agent: running enforcement teardown...");
+    try
+    {
+        using var session = EnforcementAdapterFactory.CreateCleanupSession();
+        var failures = session.RollbackAll();
+        foreach (var failure in failures)
+        {
+            Console.Error.WriteLine($"  {failure}");
+        }
+
+        if (failures.Count == 0)
+        {
+            Console.WriteLine("Hertex Agent: teardown complete.");
+        }
+        else
+        {
+            Console.Error.WriteLine($"Hertex Agent: teardown finished with {failures.Count} warning(s).");
+            Environment.ExitCode = 1;
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Hertex Agent: teardown failed: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
+
     return;
 }
 

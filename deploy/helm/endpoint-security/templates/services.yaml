@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-control-plane
+  labels:
+    app: endpoint-security
+    component: control-plane
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    app: endpoint-security
+    component: control-plane
+  ports:
+    - name: grpc
+      port: {{ .Values.service.grpcPort }}
+      targetPort: grpc
+---
+{{- if .Values.admin.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-admin
+  labels:
+    app: endpoint-security
+    component: admin
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    app: endpoint-security
+    component: admin
+  ports:
+    - name: http
+      port: {{ .Values.service.adminPort }}
+      targetPort: http
+---
+{{- end }}
+{{- if .Values.authz.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-authz
+  labels:
+    app: endpoint-security
+    component: authz
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    app: endpoint-security
+    component: authz
+  ports:
+    - name: http
+      port: {{ .Values.authz.port }}
+      targetPort: http
+{{- end }}

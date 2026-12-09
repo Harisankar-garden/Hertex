@@ -211,6 +211,11 @@ export interface EnrollmentToken {
   command?: string;
   /** ISO timestamp after which the token expires. */
   expires_at?: string;
+  /**
+   * PEM Ed25519 policy-signing public key, returned with the token so the
+   * console can embed it in the join code without a second round trip.
+   */
+  policy_signing_public_key?: string;
 }
 
 /** Material a join code needs to boot the agent with full verification. */

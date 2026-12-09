@@ -994,6 +994,16 @@ public sealed class WindowsAppControlAdapter : IEnforcementAdapter
     }
 
     /// <summary>
+    /// Removes the agent's application-control policy from a fresh process.
+    ///
+    /// <see cref="Rollback"/> can only undo a policy this process applied,
+    /// which is empty after a service restart. The uninstaller can still remove
+    /// a policy an earlier instance left behind because the agent's policy id
+    /// is stable, so it is looked up and removed by id.
+    /// </summary>
+    public void Cleanup() => RemoveInstalledPolicy();
+
+    /// <summary>
     /// Removes the policy the agent installed. It is used when the policy
     /// switches application control off or marks the endpoint as exempt.
     /// </summary>

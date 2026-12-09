@@ -11,6 +11,18 @@ public interface IEnforcementAdapter
     string Name { get; }
 
     /// <summary>
+    /// Removes the controls this adapter installed, even when the process that
+    /// applies it is not the process that installed them.
+    ///
+    /// This is the uninstall path (<c>Agent.Service.exe --cleanup</c>). It is
+    /// deliberately separate from <see cref="Rollback"/>: rollback restores
+    /// the state captured by an <see cref="Apply"/> in this process and is
+    /// idempotent, while cleanup has to find and remove a policy a previous
+    /// service instance left behind.
+    /// </summary>
+    void Cleanup() => Rollback(new PolicyDocument { Exempt = true });
+
+    /// <summary>
     /// Validates that the policy can be applied without actually changing
     /// system state. Returns null on success, or an error message on failure.
     /// </summary>

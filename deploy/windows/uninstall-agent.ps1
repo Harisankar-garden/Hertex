@@ -37,7 +37,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw 'This script must run from an elevated PowerShell prompt (Run as administrator).'
 }
 
-function Stop-AndDeleteService {
+function Stop-AgentService {
     param([Parameter(Mandatory)][string]$Name)
 
     $service = Get-Service -Name $Name -ErrorAction SilentlyContinue
@@ -51,6 +51,15 @@ function Stop-AndDeleteService {
         Stop-Service -Name $Name -Force -ErrorAction SilentlyContinue
         try { $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20)) } catch { }
     }
+}
+
+function Remove-AgentService {
+    param([Parameter(Mandatory)][string]$Name)
+
+    if (-not (Get-Service -Name $Name -ErrorAction SilentlyContinue)) {
+        Write-Host "Service '$Name' is not registered."
+        return
+    }
 
     Write-Host "Deleting service '$Name'..."
     & sc.exe delete $Name | Out-Null
@@ -58,6 +67,27 @@ function Stop-AndDeleteService {
         Write-Warning "sc.exe delete failed for '$Name' (exit $LASTEXITCODE); it may already be pending deletion."
     }
     Start-Sleep -Seconds 2
+}
+
+# Reverses every enforcement control the agent installed: the WFP sub-layer,
+# the agent's WDAC policy and blocked/read-only removable devices. It runs after
+# the services are stopped (so two processes are not fighting over the filter
+# engine) and before the registrations are deleted (so the binary is still on
+# disk). A teardown failure must not leave the services registered forever, so
+# it is a warning rather than an error.
+function Invoke-AgentCleanup {
+    param([Parameter(Mandatory)][string]$ServiceExe)
+
+    if (-not (Test-Path -LiteralPath $ServiceExe)) {
+        Write-Host "Agent.Service.exe is not present; skipping enforcement teardown."
+        return
+    }
+
+    Write-Host 'Reversing firewall, application-control and USB enforcement...'
+    & $ServiceExe --cleanup
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Enforcement teardown reported exit code $LASTEXITCODE; some controls may need manual cleanup."
+    }
 }
 
 function Remove-AgentEventLogSource {
@@ -79,9 +109,15 @@ function Remove-AgentEventLogSource {
     }
 }
 
-# Remove the watchdog first: it depends on the main service.
-Stop-AndDeleteService -Name $watchdogServiceName
-Stop-AndDeleteService -Name $serviceName
+# Stop the watchdog first: it depends on the main service. Both are stopped
+# before the teardown so it runs against a quiescent filter engine.
+Stop-AgentService -Name $watchdogServiceName
+Stop-AgentService -Name $serviceName
+
+Invoke-AgentCleanup -ServiceExe (Join-Path $InstallDir 'Agent.Service.exe')
+
+Remove-AgentService -Name $watchdogServiceName
+Remove-AgentService -Name $serviceName
 
 foreach ($source in $eventLogSources) {
     Remove-AgentEventLogSource -Source $source

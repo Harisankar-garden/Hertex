@@ -140,10 +140,15 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
         }
 
         SafeNcryptKeyHandle created = null!;
+        // NCryptCreatePersistedKey takes the algorithm, the key name, the
+        // legacy key spec and the flags. The key name was missing from the
+        // original declaration, so the call shifted every argument by one and
+        // the TPM key was created under a garbage name (or the call crashed).
         var status = NCryptCreatePersistedKey(
             provider,
             out created,
             EccP256Algorithm,
+            keyName,
             0,
             MachineKeyFlag);
 
@@ -611,6 +616,7 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
         SafeNcryptProviderHandle provider,
         out SafeNcryptKeyHandle key,
         [MarshalAs(UnmanagedType.LPWStr)] string algorithm,
+        [MarshalAs(UnmanagedType.LPWStr)] string keyName,
         uint legacyKeySpec,
         uint flags);
 
@@ -644,11 +650,13 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
         uint flags,
         out uint resultSize);
 
+    // NCRYPT_PROV_HANDLE and NCRYPT_KEY_HANDLE are both released through
+    // NCryptFreeObject. There is no NCryptFreeStorageProvider export: the old
+    // declaration made the SafeHandle release path throw
+    // EntryPointNotFoundException, which can terminate the process when a
+    // finalizer runs.
     [DllImport("ncrypt.dll", ExactSpelling = true)]
-    private static extern uint NCryptFreeStorageProvider(IntPtr provider);
-
-    [DllImport("ncrypt.dll", ExactSpelling = true)]
-    private static extern uint NCryptFreeObject(IntPtr key);
+    private static extern uint NCryptFreeObject(IntPtr handle);
 
     private sealed class SafeNcryptProviderHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
@@ -659,7 +667,7 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
 
         protected override bool ReleaseHandle()
         {
-            return NCryptFreeStorageProvider(handle) == 0;
+            return NCryptFreeObject(handle) == 0;
         }
     }
 

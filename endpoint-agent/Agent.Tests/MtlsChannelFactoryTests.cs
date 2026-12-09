@@ -95,6 +95,30 @@ public sealed class MtlsChannelFactoryTests
             () => MtlsChannelFactory.LoadPinnedCertificateAuthorities("not a pem"));
     }
 
+    [Fact]
+    public void LoadClientCertificate_KeepsThePrivateKey()
+    {
+        // A client certificate without its private key cannot complete a
+        // mutual-TLS handshake. The Windows PKCS#12 round trip must preserve
+        // it, and the non-Windows path must return the PEM pair directly.
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest(
+            "CN=Hertex Device",
+            key,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        using var selfSigned = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddDays(1));
+
+        using var loaded = MtlsChannelFactory.LoadClientCertificate(
+            selfSigned.ExportCertificatePem(),
+            key.ExportPkcs8PrivateKeyPem());
+
+        Assert.True(loaded.HasPrivateKey);
+        Assert.Equal("CN=Hertex Device", loaded.Subject);
+    }
+
     private static X509Certificate2 CreateAuthority(string subject)
     {
         using var key = RSA.Create(2048);

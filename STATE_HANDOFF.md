@@ -1406,3 +1406,75 @@ control-plane restart silently changed the key every endpoint was pinned to.
   server's first start, `/enrollment-config` returns a warning instead of a CA.
 - Windows wizard, fingerprint verification, `/VERYSILENT` and service
   registration remain unproven on real hardware: `deploy/windows/README.md` §7.
+
+## Windows Runtime + Lifecycle Hardening (2026-12-09)
+
+This chunk fixes defects that only appear on a real Windows host, and closes the
+upgrade/uninstall lifecycle and the Helm deployment gap. It does not change any
+locked contract.
+
+### Windows runtime
+
+- **WFP sub-layer read** — the interop declaration was `FwpmSubLayerByKey0`,
+  which does not exist in `fwpuclnt.dll`; the first policy apply would throw
+  `EntryPointNotFoundException`. It is now `FwpmSubLayerGetByKey0` (with an
+  `EntryPoint` pin) and a test asserts the export name.
+- **DNS permit** — the planner now installs four always-allow filters (IPv4/IPv6
+  × UDP/TCP, remote port 53) at the control-plane weight. A later policy update
+  resolves new names while the previous default deny is still installed; without
+  this permit that resolution is blocked and the update fails closed forever.
+- **mTLS client certificate** — on Windows the PEM pair is re-imported through a
+  PKCS#12 buffer before it is handed to `SocketsHttpHandler`. `CreateFromPem`
+  produces an ephemeral key that SChannel rejects; the round trip gives it a
+  usable handle. Linux/macOS keep the original certificate.
+- **TPM key store** — `NCryptCreatePersistedKey` now takes `pszKeyName`; the old
+  signature shifted every argument by one. Provider handles are freed with
+  `NCryptFreeObject`; there is no `NCryptFreeStorageProvider` export, so the old
+  release path threw from a finalizer.
+
+### Lifecycle
+
+- `IEnforcementAdapter.Cleanup()` and `EnforcementAdapterFactory.CleanupSession`
+  tear down WFP (sub-layer by key), WDAC (the agent's own product policy) and USB
+  (the persisted blocked/read-only records). `Agent.Service.exe --cleanup` runs
+  it; the PowerShell and Inno uninstallers stop the watchdog first, then call
+  `--cleanup`, then delete the registrations.
+- `install-agent.ps1` verifies the payload against the publisher manifest *before*
+  it stops the old services, so a bad upgrade cannot uninstall a working agent.
+  It then stops/removes the old registrations before copying, which fixes the
+  locked-binary upgrade failure.
+- Inno: `CloseApplications=yes`, services stopped and the tray killed in
+  `PrepareToInstall`, Startup shortcut added, and the uninstaller closes the tray
+  before `uninstall-agent.ps1` runs.
+
+### Deployment / console
+
+- Helm `deployment.yaml` now passes the real CLI flags (the Go binaries do not
+  read `DB_*` env vars) with credentials from a Secret; `admin-deployment.yaml`
+  and `authz-deployment.yaml` plus a `services.yaml` are added. `pki.backend`
+  was `software-hsm` (rejected by `cmd/server`); it is now `software`. The chart
+  fails rendering if `admin.policyKeyDir` is set without a shared
+  `pki.softwareHSM.existingClaim`, because the admin API would otherwise sign
+  join codes with a key the server never wrote.
+- `POST /v1/admin/enrollment-tokens` returns `policy_signing_public_key` so the
+  console can embed it in the join code in one round trip; the modal uses it and
+  falls back to `/enrollment-config` for older servers.
+
+### Verification
+
+- `make verify` — PASS (455 .NET tests, contracts build, win-x64 Release build,
+  `golangci-lint`).
+- `make admin-test`, `make contracts-lint` — PASS.
+- Portal `npx tsc -b --noEmit`, `npm test -- --run` (59 tests) — PASS.
+- Helm templates: YAML structure validated after stripping template directives
+  (Helm is not installed on this host).
+
+### Watchouts
+
+- Still needs a real Windows VM: the upgrade/uninstall flow, `--cleanup`
+  teardown, the PKCS#12 client-cert handshake, the TPM key path and the WFP DNS
+  permit. Checklist: `deploy/windows/README.md` §7.
+- WDAC `SiPolicy`/XSD rewrite and CMS signing remain blocked on real signer
+  data; only the concrete WFP/CNG/mTLS defects were fixed.
+- The chart's default `replicaCount` is 1 for the software PKI backend (two pods
+  would generate different CAs); raise it only with a shared ReadWriteMany claim.

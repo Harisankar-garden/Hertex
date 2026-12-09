@@ -201,10 +201,10 @@ func newHandlerWithConfig(database *db.DB, verifier *gateway.Verifier, inventory
 	mux.HandleFunc("/downloads/", downloadsHandler(cfg.DownloadsDir))
 
 	mux.HandleFunc("/v1/admin/orgs", withAssertion(makeOrgHandler(database), verifier, rbac.PermManageOrg))
-	mux.HandleFunc("/v1/admin/tokens", withAssertion(issueTokenHandler(database), verifier, rbac.PermManageTokens))
+	mux.HandleFunc("/v1/admin/tokens", withAssertion(issueTokenHandler(database, cfg.PolicyKeyDir), verifier, rbac.PermManageTokens))
 	// Fleet tokens and per-token status/revocation. The older /tokens route
 	// stays as an alias so an existing console keeps working during an upgrade.
-	mux.HandleFunc("/v1/admin/enrollment-tokens", withAssertion(issueTokenHandler(database), verifier, rbac.PermManageTokens))
+	mux.HandleFunc("/v1/admin/enrollment-tokens", withAssertion(issueTokenHandler(database, cfg.PolicyKeyDir), verifier, rbac.PermManageTokens))
 	mux.HandleFunc("/v1/admin/enrollment-tokens/", withAssertionPerm(enrollmentTokenHandler(database), verifier,
 		func(r *http.Request) rbac.Permission {
 			if r.Method == http.MethodGet {
@@ -427,7 +427,7 @@ func auditHandler(svc *inventory.Service) http.HandlerFunc {
 	}
 }
 
-func issueTokenHandler(database *db.DB) http.HandlerFunc {
+func issueTokenHandler(database *db.DB, policyKeyDir string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		assertion := assertionFromContext(r)
 		if assertion == nil {
@@ -486,15 +486,29 @@ func issueTokenHandler(database *db.DB) http.HandlerFunc {
 			return
 		}
 
+		// The response carries the org policy-signing public key so the console
+		// can pack it into the join code in the same round trip. A server that
+		// has no key configured still issues the token; the console falls back
+		// to /v1/admin/enrollment-config (which reports the same warning).
+		policyPublicKey := ""
+		if policyKeyDir != "" {
+			if publicKey, err := pki.LoadOrCreatePolicySigningPublicKey(policyKeyDir, assertion.OrgID); err == nil {
+				policyPublicKey = string(publicKey)
+			} else {
+				log.Printf("admin: policy-signing key for org %s unavailable: %v", assertion.OrgID, err)
+			}
+		}
+
 		writeJSON(w, http.StatusCreated, map[string]any{
-			"jti":        req.JTI,
-			"org_id":     assertion.OrgID,
-			"group_id":   strings.TrimSpace(req.GroupID),
-			"reusable":   req.Reusable,
-			"max_uses":   req.MaxUses,
-			"uses":       0,
-			"command":    enrollmentCommand(assertion.OrgID, req.JTI),
-			"expires_at": time.Now().UTC().Add(ttl).Format(time.RFC3339),
+			"jti":                       req.JTI,
+			"org_id":                    assertion.OrgID,
+			"group_id":                  strings.TrimSpace(req.GroupID),
+			"reusable":                  req.Reusable,
+			"max_uses":                  req.MaxUses,
+			"uses":                      0,
+			"command":                   enrollmentCommand(assertion.OrgID, req.JTI),
+			"expires_at":                time.Now().UTC().Add(ttl).Format(time.RFC3339),
+			"policy_signing_public_key": policyPublicKey,
 		})
 	}
 }

@@ -44,10 +44,9 @@ public static class MtlsChannelFactory
         }
         else if (!string.IsNullOrWhiteSpace(options.ClientCertificatePem))
         {
-            var clientCert = X509Certificate2.CreateFromPem(
+            handler.ClientCertificates.Add(LoadClientCertificate(
                 options.ClientCertificatePem,
-                options.ClientKeyPem);
-            handler.ClientCertificates.Add(clientCert);
+                options.ClientKeyPem));
             handler.ClientCertificateOptions = ClientCertificateOption.Manual;
         }
 
@@ -57,6 +56,28 @@ public static class MtlsChannelFactory
             MaxReceiveMessageSize = 16 * 1024 * 1024,
             MaxSendMessageSize = 16 * 1024 * 1024,
         });
+    }
+
+    /// <summary>
+    /// Builds the client certificate from a PEM key pair.
+    ///
+    /// On Windows the pair is re-imported through a PKCS#12 buffer before it is
+    /// handed to SChannel. <see cref="X509Certificate2.CreateFromPem(string,
+    /// string)"/> returns an ephemeral key that SChannel refuses to use as a
+    /// client certificate (the handshake fails with "the credentials supplied
+    /// to the package were not recognized"); the round trip gives the key a
+    /// non-ephemeral handle. Other platforms keep the original certificate so
+    /// the private key is never lost.
+    /// </summary>
+    internal static X509Certificate2 LoadClientCertificate(string certificatePem, string? keyPem)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return X509Certificate2.CreateFromPem(certificatePem, keyPem);
+        }
+
+        using var ephemeral = X509Certificate2.CreateFromPem(certificatePem, keyPem);
+        return new X509Certificate2(ephemeral.Export(X509ContentType.Pfx));
     }
 
     /// <summary>

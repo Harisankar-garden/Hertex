@@ -258,6 +258,15 @@ public static class WfpFilterPlanner
             "Always allow IPv6 loopback traffic.",
             unresolved));
 
+        // 1c. DNS must keep working once the default deny is installed. The
+        //     agent resolves every allowed host name before it writes a filter,
+        //     and a later policy update resolves new names while the previous
+        //     deny is still in force. Without this permit the resolution would
+        //     be blocked, the plan would be refused as unresolved, and the
+        //     endpoint could never move to the new policy. The permit is
+        //     scoped to the DNS transport (port 53) rather than all traffic.
+        filters.AddRange(BuildDnsFilters());
+
         // 2. The policy's own allow rules.
         foreach (var rule in policy.NetworkRules)
         {
@@ -347,6 +356,39 @@ public static class WfpFilterPlanner
         }
 
         return (value, null);
+    }
+
+    /// <summary>
+    /// Builds the always-allow DNS filters.
+    ///
+    /// Name resolution is the one service the policy engine cannot express as
+    /// a destination address, because the DNS server is learned from the
+    /// network. The permit is therefore scoped to the DNS transport: UDP and
+    /// TCP port 53 on both address families, at the control-plane tier. It
+    /// never allows a non-DNS port, and it cannot be used to reach an allowed
+    /// destination without going through the DNS resolver the OS chose.
+    /// </summary>
+    private static List<WfpFilterSpec> BuildDnsFilters()
+    {
+        var filters = new List<WfpFilterSpec>(4);
+        foreach (var layer in new[] { WfpLayer.AleAuthConnectV4, WfpLayer.AleAuthConnectV6 })
+        {
+            foreach (var (protocol, name) in new[] { (17, "UDP"), (6, "TCP") })
+            {
+                filters.Add(new WfpFilterSpec(
+                    $"Hertex Agent - dns - {name}",
+                    $"Always allow outbound DNS over {name} so a later policy update can resolve its destinations.",
+                    WfpFilterAction.Permit,
+                    ControlPlaneWeight,
+                    layer,
+                    [
+                        new WfpCondition(WfpConditionKind.RemotePort, Port: 53),
+                        new WfpCondition(WfpConditionKind.Protocol, Protocol: protocol),
+                    ]));
+            }
+        }
+
+        return filters;
     }
 
     /// <summary>

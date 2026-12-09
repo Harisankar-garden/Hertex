@@ -323,10 +323,29 @@ Get-EventLog -LogName Application -Source HertexAgent -Newest 20
 .\uninstall-agent.ps1            # add -KeepData to keep the directory
 ```
 
-The uninstaller stops and deletes both SCM registrations (watchdog first),
-removes the `HertexAgent` and `HertexAgentWatchdog`
-Application event log sources, and removes the install directory. It is
-idempotent and safe to run twice.
+The uninstaller stops the watchdog and the main service, runs
+`Agent.Service.exe --cleanup` to reverse the enforcement controls the agent
+installed (the WFP sub-layer, the agent's own WDAC policy, and blocked or
+write-protected removable devices), deletes both SCM registrations, removes the
+`HertexAgent` and `HertexAgentWatchdog` Application event log sources, and
+removes the install directory. It is idempotent and safe to run twice.
+
+The enforcement teardown is the important part: without it, uninstalling the
+product would leave the machine with a dangling network deny or blocked USB
+ports. The service binary must still be present when `--cleanup` runs, which is
+why the script runs it between `sc stop` and `sc delete`.
+
+### Upgrade in place
+
+Re-running the setup `.exe` (or `install-agent.ps1`) over an existing install is
+supported:
+
+1. The payload is verified against `agent-integrity.json` **before** anything is
+   changed; a bad payload leaves the working services running.
+2. `PrepareToInstall` stops `HertexAgentWatchdog` and `HertexAgent` and closes
+   the tray, so Inno can replace the mapped binaries.
+3. `install-agent.ps1` removes the old registrations, copies the new payload and
+   recreates both services.
 
 ## 7. Windows verification checklist (7.1 / 7.2 / 7.4 / 7.5)
 
@@ -426,9 +445,18 @@ verified on Linux.
 ### Cross-cutting
 
 - [ ] Silent install with `/CPADDRESS`, `/ORGID`, `/JTI` enrolls successfully.
+- [ ] Silent install with `/CODE=HRTX1...` enrolls successfully and skips the
+      join-code page.
 - [ ] Apps & features uninstall removes both services, both sources, and the
       install directory.
-- [ ] A second install over the top upgrades cleanly (no 1072/1073 errors).
+- [ ] Uninstall reverses enforcement: after uninstalling, `Get-NetFirewallRule`
+      shows no agent WFP filters and a previously blocked USB device can be used
+      again. `Agent.Service.exe --cleanup` exits 0 (or logs a warning that names
+      the adapter).
+- [ ] A second install over the top upgrades cleanly (no 1072/1073 errors, no
+      "file in use" from a locked `Agent.Service.exe`).
+- [ ] A corrupted payload (edit a byte in `agent-integrity.json`) is rejected by
+      the installer **before** the existing services are stopped.
 
 ## 8. Current limitations
 
@@ -447,13 +475,10 @@ verified on Linux.
   such an attacker can replace the manifest as well. The cryptographic version
   — per-file hashes inside the signed release manifest that the control plane
   serves — is not implemented yet.
-- **UI change required (not made here).** `Agent.UI` is now a real tray host:
-  a Windows Forms `WinExe` that runs at medium integrity in the user session
-  and reports the endpoint's status over the agent's local named pipe. What is
-  still missing is the **per-user startup entry** — the UI only starts when the
-  user opens the Start Menu shortcut. A production deployment should add a
-  per-user Run key or a logon startup task for `Agent.UI.exe` (run as the
-  interactive user, not as the elevated installer).
+- **Tray start-up is machine-wide, not per-user.** The installer now creates a
+  `{commonstartup}\Hertex Agent` shortcut, so the tray starts at sign-in for
+  every user. It is a shortcut, not a scheduled task, so a user can still close
+  it; the service keeps enforcing policy regardless.
 - The service uses `SimulatedTpmProvider`; the hardware-backed
   `WindowsTpmProvider` is wired but not selected in this build. This is what
   makes the agent installable on PCs without a TPM.

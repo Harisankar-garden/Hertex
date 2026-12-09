@@ -67,7 +67,10 @@ WizardStyle=modern
 SetupLogging=yes
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExeName}
-CloseApplications=no
+; Let Inno stop a running Agent.UI.exe before it replaces the binary. The two
+; SCM services are stopped explicitly in PrepareToInstall below.
+CloseApplications=yes
+CloseApplicationsFilter=*.exe,*.dll
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -90,6 +93,9 @@ Source: "..\..\dist\windows\app\README.txt"; DestDir: "{app}"; Flags: ignorevers
 ; The UI is a medium-integrity user process; do not launch it from this
 ; elevated installer. The shortcut starts the tray host in the user's session.
 Name: "{group}\Hertex Agent"; Filename: "{app}\Agent.UI.exe"; Comment: "Hertex Agent status UI"
+; Start the tray at sign-in for every user on the machine. The service already
+; enforces policy; the tray only surfaces status.
+Name: "{commonstartup}\Hertex Agent"; Filename: "{app}\Agent.UI.exe"
 Name: "{group}\Uninstall Hertex Agent"; Filename: "{uninstallexe}"
 
 [Run]
@@ -99,6 +105,12 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
   Flags: runhidden waituntilterminated
 
 [UninstallRun]
+; Close the user-session tray first so it is not holding the binary. Then the
+; script (which stops the two services) reverses the WFP/WDAC/USB enforcement
+; and deletes the service registrations. The teardown lives in the script so
+; the stop -> cleanup -> delete order is enforced in one place.
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM Agent.UI.exe /F"; \
+  RunOnceId: "CloseTray"; Flags: runhidden waituntilterminated
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
   Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall-agent.ps1"" -InstallDir ""{app}"" -KeepData"; \
   RunOnceId: "RemoveAgentService"; \
@@ -251,11 +263,26 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Value: string;
+  ResultCode: Integer;
 begin
   Result := '';
   NeedsRestart := False;
 
+  // An in-place upgrade overwrites binaries that the running services have
+  // mapped. Stop them (watchdog first: it depends on the main service) and
+  // close the tray before Inno copies any file. The reinstall recreates both
+  // registrations.
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop HertexAgentWatchdog', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop HertexAgent', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Agent.UI.exe /F', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1500);
+
   Value := JoinCodeValue;
+  if Value = '' then
+    Value := Trim(JoinCodePage.Values[0]);
   if Value = '' then
     Value := JoinCodeFromCommandLine;
   if (Value <> '') and (not IsValidJoinCode(Value)) then
@@ -286,9 +313,11 @@ begin
   if Value <> '' then
     Args := Args + ' -Server "' + Value + '"';
 
-  // Prefer the value validated by the wizard; fall back to the silent
-  // /CODE= parameter when the page did not run.
+  // Prefer the value validated by the wizard, then the page's current value,
+  // then the silent /CODE= parameter when the page did not run.
   Value := JoinCodeValue;
+  if Value = '' then
+    Value := Trim(JoinCodePage.Values[0]);
   if Value = '' then
     Value := JoinCodeFromCommandLine;
   if Value <> '' then

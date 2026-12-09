@@ -366,7 +366,9 @@ if ((Test-Path -LiteralPath $InstallDir) -and -not $Force) {
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
 # Verify the payload against the hashes the publisher pinned before anything
-# is copied into Program Files.
+# is copied into Program Files. This runs before the existing services are
+# stopped: a payload that fails verification must leave the currently
+# installed (working) agent running rather than uninstalling it by accident.
 $sourceManifest = Join-Path $SourceDir 'agent-integrity.json'
 if (Test-Path -LiteralPath $sourceManifest) {
     Test-PayloadIntegrity -Directory $SourceDir -ManifestPath $sourceManifest
@@ -374,6 +376,14 @@ if (Test-Path -LiteralPath $sourceManifest) {
 else {
     Write-Warning "No integrity manifest was found in '$SourceDir'; the watchdog cannot verify the installed binaries."
 }
+
+# An in-place upgrade has the old services running from the target directory,
+# so Copy-Item would fail with "the file is in use". Stop and remove the old
+# registrations before any binary is overwritten; the new registrations are
+# created after the payload is staged. The watchdog depends on the main
+# service, so it is removed first.
+Stop-AndRemoveExistingService -Name $watchdogServiceName
+Stop-AndRemoveExistingService -Name $serviceName
 
 # Copy payload unless the installer already staged it in the target directory.
 $resolvedSource = (Resolve-Path -LiteralPath $SourceDir).Path.TrimEnd('\')
@@ -434,10 +444,6 @@ $json = $config | ConvertTo-Json -Depth 5
 foreach ($source in $eventLogSources) {
     Register-AgentEventLogSource -Source $source
 }
-
-# Remove the watchdog first: it depends on the main service.
-Stop-AndRemoveExistingService -Name $watchdogServiceName
-Stop-AndRemoveExistingService -Name $serviceName
 
 $serviceExe = Join-Path $InstallDir 'Agent.Service.exe'
 New-AgentService -Name $serviceName `

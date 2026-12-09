@@ -126,7 +126,9 @@ export function EnrollDeviceModal({ open, onClose, initialGroup }: EnrollDeviceM
       jti: token.jti,
       server: target,
       expiresAt: token.expires_at,
-      policyKey: config.data?.policy_public_key || undefined,
+      // The issue response carries the key; fall back to the config endpoint
+      // for an older server that does not include it.
+      policyKey: token.policy_signing_public_key || config.data?.policy_public_key || undefined,
       caPem: config.data?.server_ca_pem || undefined,
       caFingerprint: config.data?.server_ca_fingerprint || undefined,
       allowInsecure: joinCodeNeedsInsecure(target),
