@@ -189,7 +189,7 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
                     $"(status 0x{exportPolicyStatus:X8}).");
             }
 
-            status = NCryptFinalizeKey(created);
+            status = NCryptFinalizeKey(created, 0);
             if (status != 0)
             {
                 throw NativeFailure(
@@ -327,9 +327,10 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
             IntPtr.Zero,
             EccPublicBlobType,
             IntPtr.Zero,
+            IntPtr.Zero,
             0,
-            SilentFlag,
-            out var requiredSize);
+            out var requiredSize,
+            SilentFlag);
 
         if (status != 0 && status != NteBufferTooSmall)
         {
@@ -350,10 +351,11 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
                 key,
                 IntPtr.Zero,
                 EccPublicBlobType,
+                IntPtr.Zero,
                 handle.AddrOfPinnedObject(),
                 requiredSize,
-                SilentFlag,
-                out var actualSize);
+                out var actualSize,
+                SilentFlag);
 
             if (status != 0)
             {
@@ -638,17 +640,18 @@ public class WindowsNcryptTpmKeyStore : ITpmKeyStore
         uint flags);
 
     [DllImport("ncrypt.dll", ExactSpelling = true)]
-    private static extern uint NCryptFinalizeKey(SafeNcryptKeyHandle key);
+    private static extern uint NCryptFinalizeKey(SafeNcryptKeyHandle key, uint flags);
 
     [DllImport("ncrypt.dll", ExactSpelling = true)]
     private static extern uint NCryptExportKey(
         SafeNcryptKeyHandle key,
         IntPtr exportKey,
         [MarshalAs(UnmanagedType.LPWStr)] string blobType,
+        IntPtr parameterList,
         IntPtr output,
         uint outputSize,
-        uint flags,
-        out uint resultSize);
+        out uint resultSize,
+        uint flags);
 
     // NCRYPT_PROV_HANDLE and NCRYPT_KEY_HANDLE are both released through
     // NCryptFreeObject. There is no NCryptFreeStorageProvider export: the old

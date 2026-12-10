@@ -50,4 +50,40 @@ public sealed class NcryptInteropTests
             Assert.Equal(typeof(IntPtr), free.GetParameters()[0].ParameterType);
         }
     }
+
+    [Fact]
+    public void FinalizeKey_TakesFlags()
+    {
+        // SECURITY_STATUS NCryptFinalizeKey(hKey, dwFlags). The old declaration
+        // omitted dwFlags, so the TPM key was finalized with whatever garbage
+        // was in the second register and failed with NTE_BAD_FLAGS.
+        var parameters = Extern("NCryptFinalizeKey").GetParameters();
+
+        Assert.Equal(2, parameters.Length);
+        Assert.Equal("flags", parameters[1].Name);
+        Assert.Equal(typeof(uint), parameters[1].ParameterType);
+    }
+
+    [Fact]
+    public void ExportKey_MatchesCngSignature()
+    {
+        // SECURITY_STATUS NCryptExportKey(hKey, hExportKey, pszBlobType,
+        // pParameterList, pbOutput, cbOutput, pcbResult, dwFlags). The old
+        // declaration dropped pParameterList and put flags before resultSize,
+        // which made NCrypt write the output size into the buffer pointer slot
+        // and crash with an access violation.
+        var parameters = Extern("NCryptExportKey").GetParameters();
+
+        Assert.Equal(8, parameters.Length);
+        Assert.Equal("exportKey", parameters[1].Name);
+        Assert.Equal("parameterList", parameters[3].Name);
+        Assert.Equal(typeof(IntPtr), parameters[3].ParameterType);
+        Assert.Equal("output", parameters[4].Name);
+        Assert.Equal(typeof(IntPtr), parameters[4].ParameterType);
+        Assert.Equal("outputSize", parameters[5].Name);
+        Assert.Equal("resultSize", parameters[6].Name);
+        Assert.Equal(typeof(uint).MakeByRefType(), parameters[6].ParameterType);
+        Assert.Equal("flags", parameters[7].Name);
+        Assert.Equal(typeof(uint), parameters[7].ParameterType);
+    }
 }

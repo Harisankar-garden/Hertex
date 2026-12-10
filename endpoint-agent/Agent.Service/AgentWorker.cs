@@ -5,6 +5,7 @@ using EndpointAgent.Core.Certificates;
 using EndpointAgent.Core.Connection;
 using EndpointAgent.Core.Enforcement;
 using EndpointAgent.Core.Enrollment;
+using EndpointAgent.Core.Identity;
 using EndpointAgent.Core.Policy;
 using EndpointAgent.Core.Queue;
 using EndpointAgent.Core.Tpm;
@@ -72,9 +73,6 @@ public sealed class AgentWorker : BackgroundService
         _logger.LogInformation(
             "Starting endpoint agent for org {OrgId} against {ControlPlane} (key {KeyName}).",
             _options.OrgId, _options.ControlPlaneAddress, _options.KeyName);
-
-        // The user-session UI reads this state over the local named pipe.
-        _state.SetIdentity(_options.OrgId, _options.KeyName, CurrentAgentVersion());
 
         // Identity keys live in the hardware TPM on Windows. When the operator
         // disables it, or no TPM 2.0 device is present, the simulator keeps the
@@ -165,10 +163,20 @@ public sealed class AgentWorker : BackgroundService
         using var deviceCertificate = clientCertificate;
         transport.ClientCertificate = clientCertificate;
 
+        // The control plane identifies the device by the URI SAN in the
+        // certificate it issued (device:<id>). Use that value for the policy
+        // stream, audit records, update checks and the tray, so the agent's
+        // identity matches the inventory record. The TPM key name is only a
+        // local label and is never sent as the device id.
+        var deviceId = DeviceIdentity.Resolve(clientCertificate, _options.KeyName);
+
+        // The user-session UI reads this state over the local named pipe.
+        _state.SetIdentity(_options.OrgId, deviceId, CurrentAgentVersion());
+
         // Telemetry: buffer every event locally, deliver in the background, and
         // never block enforcement on the control plane.
         var auditQueue = new EventQueue(Path.Combine(AppContext.BaseDirectory, "audit-events.db"));
-        using var auditSink = new GrpcAuditSink(transport, _options.OrgId, _options.KeyName);
+        using var auditSink = new GrpcAuditSink(transport, _options.OrgId, deviceId);
         using var audit = new AuditClient(auditQueue, auditSink);
         _state.SetPendingAuditProvider(() => audit.PendingCount);
 
@@ -185,12 +193,12 @@ public sealed class AgentWorker : BackgroundService
 
         if (enrolledNow)
         {
-            audit.Record(AuditEvents.Enrolled(_options.KeyName, initialEpoch));
+            audit.Record(AuditEvents.Enrolled(deviceId, initialEpoch));
         }
 
         using var stream = new PolicyStreamClient(
             transport,
-            deviceId: _options.KeyName,
+            deviceId: deviceId,
             onBundle: bundle =>
             {
                 var outcome = applier.Apply(bundle);
@@ -221,7 +229,7 @@ public sealed class AgentWorker : BackgroundService
         // secret. It only reports availability; installing the release remains
         // the job of the platform installer.
         using var updateCts = new CancellationTokenSource();
-        var updateLoop = RunUpdateChecksAsync(transport, updateCts.Token);
+        var updateLoop = RunUpdateChecksAsync(transport, deviceId, updateCts.Token);
 
         // Renewal reuses the mTLS identity: no new enrollment token is needed.
         // On success the new certificate is persisted, bound to the same TPM
@@ -250,7 +258,7 @@ public sealed class AgentWorker : BackgroundService
 
                     _logger.LogInformation(
                         "Device certificate renewed; valid until {NotAfter:u}.", renewedCertificate.NotAfter);
-                    audit.Record(AuditEvents.Renewed(_options.KeyName, renewedCertificate.NotAfter));
+                    audit.Record(AuditEvents.Renewed(deviceId, renewedCertificate.NotAfter));
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -260,7 +268,7 @@ public sealed class AgentWorker : BackgroundService
                 {
                     _logger.LogError(
                         ex, "Certificate renewal failed; retrying on the next check interval.");
-                    audit.Record(AuditEvents.RenewalFailed(_options.KeyName, ex.Message));
+                    audit.Record(AuditEvents.RenewalFailed(deviceId, ex.Message));
                 }
             });
 
@@ -333,6 +341,7 @@ public sealed class AgentWorker : BackgroundService
     /// </summary>
     private async Task RunUpdateChecksAsync(
         AgentTransportOptions transport,
+        string deviceId,
         CancellationToken stoppingToken)
     {
         var publicKey = PolicySigningKey.TryParse(_options.PolicySigningPublicKey);
@@ -347,7 +356,7 @@ public sealed class AgentWorker : BackgroundService
             transport,
             new UpdateManifestVerifier(publicKey),
             _options.OrgId,
-            _options.KeyName);
+            deviceId);
         var currentVersion = CurrentAgentVersion();
 
         while (!stoppingToken.IsCancellationRequested)
