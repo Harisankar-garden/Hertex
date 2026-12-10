@@ -76,6 +76,12 @@ internal static class Usb
     public const uint IoctlStorageQueryProperty = 0x002D1400;
 
     /// <summary>
+    /// IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: CTL_CODE(IOCTL_VOLUME_BASE,
+    /// 0x0000, METHOD_BUFFERED, FILE_ANY_ACCESS) = 0x00560000.
+    /// </summary>
+    public const uint IoctlVolumeGetVolumeDiskExtents = 0x00560000;
+
+    /// <summary>
     /// IOCTL_DISK_GET_DISK_ATTRIBUTES: CTL_CODE(IOCTL_DISK_BASE, 0x003c,
     /// METHOD_BUFFERED, FILE_ANY_ACCESS) = 0x000700F0.
     /// </summary>
@@ -192,6 +198,35 @@ internal struct StorageDeviceNumber
 
     /// <summary>The partition number, or 0xFFFFFFFF when the device is not partitionable.</summary>
     public uint PartitionNumber;
+}
+
+/// <summary>winioctl.h: <c>DISK_EXTENT</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct DiskExtent
+{
+    /// <summary>The number of the physical disk that backs the volume.</summary>
+    public uint DiskNumber;
+
+    /// <summary>The offset of the extent on the disk.</summary>
+    public long StartingOffset;
+
+    /// <summary>The length of the extent.</summary>
+    public long ExtentLength;
+}
+
+/// <summary>
+/// winioctl.h: <c>VOLUME_DISK_EXTENTS</c>, with room for the first extent.
+/// The buffer the driver fills can hold more than one; the caller walks the
+/// array using <c>NumberOfDiskExtents</c>.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct VolumeDiskExtents
+{
+    /// <summary>The number of extents that follow.</summary>
+    public uint NumberOfDiskExtents;
+
+    /// <summary>The first extent; the rest follow in memory.</summary>
+    public DiskExtent FirstExtent;
 }
 
 /// <summary>winioctl.h: <c>STORAGE_DEVICE_DESCRIPTOR</c>, fixed part only.</summary>
@@ -477,6 +512,63 @@ internal static class UsbNative
 }
 
 /// <summary>
+/// Decides whether a disk-drive device node is a removable USB mass-storage
+/// device the agent may act on.
+///
+/// The disk-drive setup class already excludes USB hubs, HID devices and
+/// keyboards, but it also contains the system disk. The classifier is a pure
+/// function so the guard can be tested on every platform: a device is eligible
+/// only when Windows enumerates it under <c>USBSTOR\</c> (the USB mass-storage
+/// driver), the storage stack agrees it is on the USB bus or removable, and the
+/// physical disk is not one of the disks that backs the system volume.
+/// </summary>
+internal static class UsbDeviceClassifier
+{
+    /// <summary>The device-instance prefix of the USB mass-storage driver.</summary>
+    public const string UsbStoragePrefix = @"USBSTOR\";
+
+    /// <summary>True when the instance id belongs to the USB mass-storage driver.</summary>
+    public static bool IsUsbStorageInstanceId(string? instanceId) =>
+        !string.IsNullOrEmpty(instanceId) &&
+        instanceId.StartsWith(UsbStoragePrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the device may be blocked or write-protected.
+    /// </summary>
+    /// <param name="instanceId">The Windows device instance id.</param>
+    /// <param name="busType">The storage bus type from the device descriptor.</param>
+    /// <param name="removable">Whether the descriptor reports removable media.</param>
+    /// <param name="diskNumber">The physical drive number, or -1 when unknown.</param>
+    /// <param name="systemDisks">The physical disks that back the system volume.</param>
+    public static bool ShouldEnforce(
+        string? instanceId,
+        int busType,
+        bool removable,
+        int diskNumber,
+        IReadOnlySet<uint> systemDisks)
+    {
+        ArgumentNullException.ThrowIfNull(systemDisks);
+
+        if (!IsUsbStorageInstanceId(instanceId))
+        {
+            return false;
+        }
+
+        if (!removable && busType != Usb.BusTypeUsb)
+        {
+            return false;
+        }
+
+        // A boot-from-USB Windows installation (or Windows To Go) presents the
+        // system volume on a USBSTOR disk. Disabling it would take the machine
+        // down, so it is never eligible. When the disk number could not be read
+        // the prefix and bus checks still apply; the system-disk guard is
+        // best-effort defence in depth.
+        return diskNumber < 0 || !systemDisks.Contains((uint)diskNumber);
+    }
+}
+
+/// <summary>
 /// The native removable-storage engine. Every call into the operating system
 /// lives here; the adapter above it only deals with the abstract engine
 /// contract.
@@ -497,8 +589,9 @@ internal static class UsbNative
 ///   </description></item>
 /// </list>
 ///
-/// The system disk is never touched: only devices the storage stack reports as
-/// removable, or that sit on the USB bus, are ever returned.
+/// The system disk is never touched: only devices enumerated under the USB
+/// mass-storage driver (<c>USBSTOR\</c>) are returned, and a device that backs
+/// the running system volume is excluded even then.
 /// </summary>
 internal sealed class NativeUsbEngine : IUsbEnforcementEngine
 {
@@ -542,6 +635,7 @@ internal sealed class NativeUsbEngine : IUsbEnforcementEngine
 
         var devices = new List<UsbDeviceInfo>();
         var found = new Dictionary<string, NativeDevice>(StringComparer.Ordinal);
+        var systemDisks = ReadSystemDiskNumbers();
 
         var classGuid = Usb.DiskDriveClassGuid;
         var infoSet = UsbNative.SetupDiGetClassDevsW(
@@ -578,8 +672,11 @@ internal sealed class NativeUsbEngine : IUsbEnforcementEngine
                 }
 
                 var instanceId = ReadInstanceId(infoSet, ref deviceInfo);
-                if (instanceId is null)
+                if (instanceId is null ||
+                    !UsbDeviceClassifier.IsUsbStorageInstanceId(instanceId))
                 {
+                    // Fixed disks, virtual disks and any other storage class are
+                    // outside this control. Only USB mass storage is eligible.
                     continue;
                 }
 
@@ -610,6 +707,18 @@ internal sealed class NativeUsbEngine : IUsbEnforcementEngine
                     devicePath,
                     ReadDescription(infoSet, ref deviceInfo),
                     ReadIdentity(deviceInfo.DevInst, descriptor));
+
+                if (!UsbDeviceClassifier.ShouldEnforce(
+                        instanceId,
+                        descriptor.BusType,
+                        descriptor.RemovableMedia,
+                        native.PhysicalDriveNumber,
+                        systemDisks))
+                {
+                    // Either this is the system disk or it is not USB mass
+                    // storage. Never touch it.
+                    continue;
+                }
 
                 found[instanceId] = native;
                 devices.Add(new UsbDeviceInfo(
@@ -1287,6 +1396,95 @@ internal sealed class NativeUsbEngine : IUsbEnforcementEngine
 
         var value = Encoding.ASCII.GetString(bytes, 0, end).Trim();
         return value.Length == 0 ? null : value;
+    }
+
+    /// <summary>
+    /// Reads the physical disks that back the volume Windows is installed on.
+    /// Returns an empty set when the volume cannot be queried; the caller then
+    /// relies on the USBSTOR prefix alone.
+    /// </summary>
+    private static IReadOnlySet<uint> ReadSystemDiskNumbers()
+    {
+        var disks = new HashSet<uint>();
+
+        try
+        {
+            var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var root = Path.GetPathRoot(windows);
+            if (string.IsNullOrEmpty(root))
+            {
+                return disks;
+            }
+
+            // "C:\" -> "\\.\C:"
+            var volume = @"\\.\" + root.TrimEnd('\\').TrimEnd(':') + ":";
+
+            var handle = UsbNative.CreateFileW(
+                volume,
+                desiredAccess: 0,
+                Usb.FileShareRead | Usb.FileShareWrite,
+                IntPtr.Zero,
+                Usb.OpenExisting,
+                0,
+                IntPtr.Zero);
+
+            if (handle == Usb.InvalidHandleValue)
+            {
+                return disks;
+            }
+
+            try
+            {
+                const int bufferSize = 1024;
+                var buffer = Marshal.AllocHGlobal(bufferSize);
+                try
+                {
+                    if (!UsbNative.DeviceIoControl(
+                            handle,
+                            Usb.IoctlVolumeGetVolumeDiskExtents,
+                            IntPtr.Zero,
+                            0,
+                            buffer,
+                            bufferSize,
+                            out var returned,
+                            IntPtr.Zero) ||
+                        returned < Marshal.SizeOf<VolumeDiskExtents>())
+                    {
+                        return disks;
+                    }
+
+                    var header = Marshal.PtrToStructure<VolumeDiskExtents>(buffer);
+                    var extentSize = Marshal.SizeOf<DiskExtent>();
+                    var first = (int)Marshal.OffsetOf<VolumeDiskExtents>(
+                        nameof(VolumeDiskExtents.FirstExtent));
+                    var available = ((int)returned - first) / extentSize;
+
+                    for (var index = 0;
+                         index < header.NumberOfDiskExtents && index < available;
+                         index++)
+                    {
+                        var extent = Marshal.PtrToStructure<DiskExtent>(
+                            buffer + first + (index * extentSize));
+                        disks.Add(extent.DiskNumber);
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            finally
+            {
+                UsbNative.CloseHandle(handle);
+            }
+        }
+        catch (Exception)
+        {
+            // A volume query must never take the policy apply down; the
+            // USBSTOR prefix and bus type checks still apply.
+        }
+
+        return disks;
     }
 
     /// <summary>

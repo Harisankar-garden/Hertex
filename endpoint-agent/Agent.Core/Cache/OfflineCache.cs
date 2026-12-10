@@ -24,7 +24,7 @@ public sealed class OfflineCache : IDisposable
     /// <summary>
     /// Stores a policy payload encrypted at rest. Overwrites any previous cache.
     /// </summary>
-    public void Store(string policyId, ulong versionEpoch, byte[] payload)
+    public void Store(string policyId, ulong versionEpoch, byte[] payload, byte[]? signature = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(policyId);
@@ -46,8 +46,16 @@ public sealed class OfflineCache : IDisposable
         fs.Write(ciphertext);
 
         // Store metadata alongside (not encrypted — epoch/id are not secret).
+        // The signature is kept so a cached bundle can still be verified
+        // against the policy-signing key before it is re-applied at startup.
         var metaPath = Path.Combine(_cacheDirectory, "policy.meta");
-        File.WriteAllText(metaPath, $"{policyId}\n{versionEpoch}");
+        var meta = $"{policyId}\n{versionEpoch}";
+        if (signature is { Length: > 0 })
+        {
+            meta += "\n" + Convert.ToBase64String(signature);
+        }
+
+        File.WriteAllText(metaPath, meta);
     }
 
     /// <summary>
@@ -70,6 +78,12 @@ public sealed class OfflineCache : IDisposable
             var policyId = meta[0];
             if (!ulong.TryParse(meta[1], out var epoch)) return null;
 
+            byte[]? signature = null;
+            if (meta.Length >= 3 && meta[2].Length > 0)
+            {
+                signature = Convert.FromBase64String(meta[2]);
+            }
+
             var data = File.ReadAllBytes(filePath);
             if (data.Length < 28) return null; // 12 nonce + 16 tag minimum
 
@@ -82,11 +96,11 @@ public sealed class OfflineCache : IDisposable
             using var aes = new AesGcm(key, 16);
             aes.Decrypt(nonce, ciphertext, tag, plaintext);
 
-            return new CachedPolicy(policyId, epoch, plaintext);
+            return new CachedPolicy(policyId, epoch, plaintext, signature);
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
         {
-            // Tampered or corrupted cache — fail closed.
+            // Tampered, corrupted or unreadable metadata — fail closed.
             return null;
         }
     }
@@ -109,7 +123,16 @@ public sealed class OfflineCache : IDisposable
 }
 
 /// <summary>A decrypted cached policy.</summary>
-public sealed record CachedPolicy(string PolicyId, ulong VersionEpoch, byte[] Payload);
+/// <param name="Signature">
+/// The Ed25519 signature the control plane attached, when the cache was
+/// written by a version that stores it. A cached bundle without a signature
+/// cannot be re-verified and is therefore not re-applied.
+/// </param>
+public sealed record CachedPolicy(
+    string PolicyId,
+    ulong VersionEpoch,
+    byte[] Payload,
+    byte[]? Signature = null);
 
 /// <summary>
 /// Provides the AES-256 cache encryption key. In production this is a

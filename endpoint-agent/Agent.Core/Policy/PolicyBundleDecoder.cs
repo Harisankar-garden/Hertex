@@ -42,6 +42,7 @@ public sealed class PolicyDecodeException : Exception
 /// </summary>
 public static class PolicyBundleDecoder
 {
+    private const int HttpPort = 80;
     private const int HttpsPort = 443;
     private const string DefaultDomainAction = "block";
 
@@ -102,7 +103,24 @@ public static class PolicyBundleDecoder
             if (rule.Allowed)
             {
                 allowedDomains.Add(domain);
-                networkRules.Add(new NetworkRule(domain, HttpsPort, "tcp"));
+
+                // An allowed domain must be usable in a browser. HTTPS is the
+                // normal path, but plain HTTP (port 80), HTTP/3 (QUIC over
+                // UDP 443) and redirects to HTTPS all occur before the page
+                // loads. Without these permits the default-deny filter blocks
+                // the redirect and the site appears unreachable.
+                networkRules.Add(new NetworkRule(domain, HttpPort, "tcp")
+                {
+                    IncludeSubdomains = rule.IncludeSubdomains,
+                });
+                networkRules.Add(new NetworkRule(domain, HttpsPort, "tcp")
+                {
+                    IncludeSubdomains = rule.IncludeSubdomains,
+                });
+                networkRules.Add(new NetworkRule(domain, HttpsPort, "udp")
+                {
+                    IncludeSubdomains = rule.IncludeSubdomains,
+                });
             }
             else
             {

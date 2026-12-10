@@ -79,6 +79,27 @@ public sealed class PolicyValidator
     }
 
     /// <summary>
+    /// Verifies a bundle's signature without the anti-rollback check. Used for
+    /// the encrypted offline cache, whose epoch was already committed when the
+    /// policy was first applied.
+    /// </summary>
+    public ValidationResult ValidateSignature(PolicyBundle bundle)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+
+        if (string.IsNullOrEmpty(bundle.PolicyId) ||
+            bundle.Payload.IsEmpty ||
+            bundle.Ed25519Signature.IsEmpty)
+        {
+            return ValidationResult.Malformed;
+        }
+
+        return VerifySignature(bundle.Payload.ToByteArray(), bundle.Ed25519Signature.ToByteArray())
+            ? ValidationResult.Accepted
+            : ValidationResult.InvalidSignature;
+    }
+
+    /// <summary>
     /// Commits the policy's version_epoch to TPM NV storage after successful
     /// application. Uses the monotonic write (only advances, never rolls back).
     /// </summary>

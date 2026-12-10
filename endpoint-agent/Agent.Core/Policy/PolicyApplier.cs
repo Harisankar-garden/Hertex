@@ -71,7 +71,22 @@ public sealed class PolicyApplier
     public ulong CurrentEpoch => _validator?.CurrentEpoch ?? 0;
 
     /// <summary>Validates, decodes, and applies a bundle received from the stream.</summary>
-    public PolicyApplyOutcome Apply(Device.PolicyBundle bundle)
+    public PolicyApplyOutcome Apply(Device.PolicyBundle bundle) =>
+        ApplyCore(bundle, cached: false);
+
+    /// <summary>
+    /// Re-applies the last policy from the encrypted offline cache at startup.
+    ///
+    /// The bundle was validated and applied before it was cached, and the
+    /// cached copy is integrity-protected by AES-GCM, so only the signature is
+    /// re-checked: the anti-rollback epoch already equals this bundle's epoch
+    /// and <see cref="PolicyValidator.Validate"/> would reject it as a replay.
+    /// The epoch is not committed again.
+    /// </summary>
+    public PolicyApplyOutcome ApplyCached(Device.PolicyBundle bundle) =>
+        ApplyCore(bundle, cached: true);
+
+    private PolicyApplyOutcome ApplyCore(Device.PolicyBundle bundle, bool cached)
     {
         ArgumentNullException.ThrowIfNull(bundle);
 
@@ -80,7 +95,9 @@ public sealed class PolicyApplier
 
         if (_validator is not null)
         {
-            var validation = _validator.Validate(bundle);
+            var validation = cached
+                ? _validator.ValidateSignature(bundle)
+                : _validator.Validate(bundle);
             if (validation != PolicyValidator.ValidationResult.Accepted)
             {
                 return new PolicyApplyOutcome(
@@ -133,7 +150,11 @@ public sealed class PolicyApplier
                 outcome.ErrorMessage);
         }
 
-        _validator?.CommitEpoch(epoch);
+        if (!cached)
+        {
+            _validator?.CommitEpoch(epoch);
+        }
+
         RecordSuccess(document, policyId, epoch);
 
         return new PolicyApplyOutcome(

@@ -664,6 +664,7 @@ public sealed class UsbInteropTests
 {
     private const uint FileDeviceMassStorage = 0x2d;
     private const uint FileDeviceDisk = 0x07;
+    private const uint FileDeviceVolume = 0x56;
     private const uint MethodBuffered = 0;
     private const uint FileAnyAccess = 0;
     private const uint FileReadAccess = 1;
@@ -707,6 +708,9 @@ public sealed class UsbInteropTests
         Assert.Equal(
             Usb.IoctlDiskSetDiskAttributes,
             CtlCode(FileDeviceDisk, 0x003d, MethodBuffered, FileReadAccess | FileWriteAccess));
+        Assert.Equal(
+            Usb.IoctlVolumeGetVolumeDiskExtents,
+            CtlCode(FileDeviceVolume, 0x0000, MethodBuffered, FileAnyAccess));
     }
 
     [Fact]

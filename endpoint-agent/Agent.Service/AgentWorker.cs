@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using EndpointAgent.Core.Audit;
+using EndpointAgent.Core.Cache;
 using EndpointAgent.Core.Certificates;
 using EndpointAgent.Core.Connection;
 using EndpointAgent.Core.Enforcement;
@@ -196,6 +197,33 @@ public sealed class AgentWorker : BackgroundService
             audit.Record(AuditEvents.Enrolled(deviceId, initialEpoch));
         }
 
+        // Keep the last good bundle encrypted at rest so a reboot without a
+        // reachable control plane still enforces the policy the endpoint had
+        // before it went offline. The key is DPAPI-protected on Windows.
+        var cacheRoot = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var cacheDirectory = string.IsNullOrWhiteSpace(cacheRoot)
+            ? Path.Combine(AppContext.BaseDirectory, "cache")
+            : Path.Combine(cacheRoot, "HertexAgent", "cache");
+
+        OfflineCache offlineCache;
+        try
+        {
+            offlineCache = new OfflineCache(
+                CacheKeyProviderFactory.Create(cacheDirectory),
+                cacheDirectory);
+        }
+        catch (Exception ex)
+        {
+            // No cache is a degraded state, not a reason to stop enforcing
+            // the live policy stream.
+            _logger.LogWarning(ex, "The offline policy cache at {Directory} is unavailable.", cacheDirectory);
+            offlineCache = new OfflineCache(new EphemeralCacheKeyProvider(), cacheDirectory);
+        }
+
+        using var offlineCacheLifetime = offlineCache;
+
+        ApplyCachedPolicy(offlineCache, applier, audit);
+
         using var stream = new PolicyStreamClient(
             transport,
             deviceId: deviceId,
@@ -204,6 +232,24 @@ public sealed class AgentWorker : BackgroundService
                 var outcome = applier.Apply(bundle);
                 LogPolicyOutcome(outcome);
                 RecordPolicyAudit(audit, outcome);
+
+                if (outcome.Status is PolicyApplyStatus.Applied or PolicyApplyStatus.Exempt)
+                {
+                    try
+                    {
+                        offlineCache.Store(
+                            bundle.PolicyId,
+                            bundle.VersionEpoch,
+                            bundle.Payload.ToByteArray(),
+                            bundle.Ed25519Signature.ToByteArray());
+                    }
+                    catch (Exception ex)
+                    {
+                        // The live policy is already enforced; a cache write
+                        // failure must not undo it.
+                        _logger.LogWarning(ex, "Could not write the offline policy cache.");
+                    }
+                }
 
                 // The tray UI reports what the agent is currently enforcing.
                 _state.SetPolicy(
@@ -494,6 +540,64 @@ public sealed class AgentWorker : BackgroundService
             "Policy signature verification is DISABLED because AllowInsecure is set. " +
             "Never use this configuration in production.");
         return true;
+    }
+
+    /// <summary>
+    /// Applies the last policy from the encrypted offline cache before the
+    /// stream connects, so a reboot while the control plane is unreachable
+    /// does not leave the endpoint unenforced.
+    /// </summary>
+    private void ApplyCachedPolicy(OfflineCache cache, PolicyApplier applier, AuditClient audit)
+    {
+        CachedPolicy? cached;
+        try
+        {
+            cached = cache.Load();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The offline policy cache could not be read.");
+            return;
+        }
+
+        if (cached is null)
+        {
+            return;
+        }
+
+        if (cached.Signature is not { Length: > 0 })
+        {
+            _logger.LogWarning(
+                "Cached policy {PolicyId} has no signature and will not be re-applied.",
+                cached.PolicyId);
+            return;
+        }
+
+        var bundle = new Device.PolicyBundle
+        {
+            PolicyId = cached.PolicyId,
+            VersionEpoch = cached.VersionEpoch,
+            Payload = Google.Protobuf.ByteString.CopyFrom(cached.Payload),
+            Ed25519Signature = Google.Protobuf.ByteString.CopyFrom(cached.Signature),
+        };
+
+        var outcome = applier.ApplyCached(bundle);
+        LogPolicyOutcome(outcome);
+        RecordPolicyAudit(audit, outcome);
+
+        _state.SetPolicy(
+            outcome.Status.ToString(),
+            outcome.VersionEpoch,
+            DateTimeOffset.UtcNow);
+        _state.SetActiveAdapters(outcome.EngineOutcome?.AppliedAdapters ?? []);
+
+        if (outcome.Status is PolicyApplyStatus.Applied or PolicyApplyStatus.Exempt)
+        {
+            _logger.LogInformation(
+                "Restored policy {PolicyId} epoch={Epoch} from the offline cache.",
+                outcome.PolicyId,
+                outcome.VersionEpoch);
+        }
     }
 
     /// <summary>Logs a structured policy outcome at the severity it deserves.</summary>

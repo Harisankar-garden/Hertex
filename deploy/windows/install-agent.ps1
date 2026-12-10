@@ -323,6 +323,43 @@ function Set-AgentServiceRecovery {
     Write-Verbose "Recovery for '$Name': self-restart plus Start-Service '$PeerName' on failure."
 }
 
+# Restricts the per-machine state directory (device certificate, encrypted
+# offline policy cache, DPAPI-protected cache key) to SYSTEM and the local
+# Administrators group. The directory lives under ProgramData, whose default
+# ACL lets every user read it; that is not acceptable for a trust anchor or a
+# cached policy key, even when the key itself is DPAPI-protected.
+function Protect-AgentStateDirectory {
+    param([Parameter(Mandatory)][string]$Path)
+
+    New-Item -ItemType Directory -Path $Path -Force | Out-Null
+
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    & $icacls $Path /inheritance:r /grant:r `
+        '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to restrict permissions on '$Path' (icacls exit $LASTEXITCODE)."
+    }
+}
+
+# Restricts a file to SYSTEM and the local Administrators group. Only the agent
+# service (LocalSystem) needs the configuration and the pinned control-plane
+# CA; leaving inherited Users:Read would let a standard user rewrite the trust
+# anchor or point the agent at another control plane.
+function Protect-AgentConfigFile {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    # *S-1-5-18 = SYSTEM, *S-1-5-32-544 = Administrators. The *SID form is
+    # locale-independent, unlike "SYSTEM" / "BUILTIN\Administrators".
+    & $icacls $Path /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to restrict permissions on '$Path' (icacls exit $LASTEXITCODE)."
+    }
+}
+
 function Test-PayloadIntegrity {
     param(
         [Parameter(Mandatory)][string]$Directory,
@@ -409,6 +446,7 @@ if ($ServerCaPem) {
         $ServerCaPath = Join-Path $InstallDir 'control-plane-ca.pem'
         [System.IO.File]::WriteAllText(
             $ServerCaPath, $ServerCaPem, (New-Object System.Text.UTF8Encoding($false)))
+        Protect-AgentConfigFile -Path $ServerCaPath
         Write-Host "Pinned the control-plane CA at '$ServerCaPath'."
     }
 }
@@ -438,6 +476,11 @@ $config = [ordered]@{
 $configPath = Join-Path $InstallDir 'appsettings.json'
 $json = $config | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText($configPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+Protect-AgentConfigFile -Path $configPath
+
+# Device certificate + offline policy cache. The cache is created on first
+# service start; restricting the parent now means the files inherit the ACL.
+Protect-AgentStateDirectory -Path (Join-Path $env:ProgramData 'HertexAgent')
 
 # Register the Application log sources before the services start so the first
 # log line is not dropped (and so non-admin readers can see them).

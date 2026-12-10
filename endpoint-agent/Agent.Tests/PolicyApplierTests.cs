@@ -127,6 +127,38 @@ public sealed class PolicyApplierTests : IDisposable
     }
 
     [Fact]
+    public void CachedBundle_WithTheCommittedEpoch_IsReappliedAtStartup()
+    {
+        var validator = CreateValidator();
+        var applier = CreateApplier(validator);
+        var bundle = Bundle(Rules("""{ "domains": [ { "domain": "github.com", "allowed": true } ] }"""), epoch: 5);
+
+        Assert.Equal(PolicyApplyStatus.Applied, applier.Apply(bundle).Status);
+
+        // At the next service start the cached copy still carries epoch 5 and
+        // the TPM NV index already holds 5. It must apply, not be rejected as
+        // a replay.
+        var outcome = applier.ApplyCached(bundle);
+
+        Assert.Equal(PolicyApplyStatus.Applied, outcome.Status);
+        Assert.Equal(5UL, applier.LastAppliedEpoch);
+        Assert.Equal(5UL, applier.CurrentEpoch);
+    }
+
+    [Fact]
+    public void CachedBundle_WithABadSignature_IsRejected()
+    {
+        var applier = CreateApplier(CreateValidator());
+        var bundle = Bundle(Rules("""{ "domains": [] }"""), epoch: 5);
+        bundle.Payload = Google.Protobuf.ByteString.CopyFrom(Rules("""{ "domains": [ { "domain": "evil.example", "allowed": true } ] }"""));
+
+        var outcome = applier.ApplyCached(bundle);
+
+        Assert.Equal(PolicyApplyStatus.Rejected, outcome.Status);
+        Assert.Null(applier.LastApplied);
+    }
+
+    [Fact]
     public void MalformedJson_IsRejected_WithoutTouchingState()
     {
         var applier = CreateApplier(CreateValidator());
@@ -247,6 +279,33 @@ public sealed class PolicyApplierTests : IDisposable
         Assert.True(document.Usb.WriteProtect);
 
         Assert.Equal(ControlPlane, document.ControlPlaneEndpoints);
+    }
+
+    [Fact]
+    public void Decoder_ExpandsAllowedDomainsAcrossWebPorts()
+    {
+        var payload = Rules("""
+            {
+              "default_domain_action": "block",
+              "domains": [
+                { "domain": "github.com", "allowed": true, "include_subdomains": true },
+                { "domain": "gitlab.com", "allowed": true, "include_subdomains": false }
+              ]
+            }
+            """);
+
+        var document = PolicyBundleDecoder.Decode(Bundle(payload), ControlPlane);
+
+        var github = document.NetworkRules.Where(rule => rule.Destination == "github.com").ToList();
+        Assert.Contains(github, rule => rule is { Port: 80, Protocol: "tcp", IncludeSubdomains: true });
+        Assert.Contains(github, rule => rule is { Port: 443, Protocol: "tcp", IncludeSubdomains: true });
+        Assert.Contains(github, rule => rule is { Port: 443, Protocol: "udp", IncludeSubdomains: true });
+
+        // A rule without include_subdomains is still expanded across the web
+        // ports, but must not claim to cover sub-domains.
+        Assert.All(
+            document.NetworkRules.Where(rule => rule.Destination == "gitlab.com"),
+            rule => Assert.False(rule.IncludeSubdomains));
     }
 
     [Fact]

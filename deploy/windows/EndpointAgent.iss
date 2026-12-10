@@ -96,7 +96,9 @@ Name: "{group}\Hertex Agent"; Filename: "{app}\Agent.UI.exe"; Comment: "Hertex A
 ; Start the tray at sign-in for every user on the machine. The service already
 ; enforces policy; the tray only surfaces status.
 Name: "{commonstartup}\Hertex Agent"; Filename: "{app}\Agent.UI.exe"
-Name: "{group}\Uninstall Hertex Agent"; Filename: "{uninstallexe}"
+; Uninstall is exposed through Settings > Apps (and the uninstall script the
+; installer runs); a Start Menu shortcut invites accidental removal on a
+; managed endpoint, so it is deliberately not created.
 
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \

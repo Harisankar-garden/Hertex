@@ -90,7 +90,17 @@ public sealed class PolicyDocument
 }
 
 /// <summary>A network allow-list rule.</summary>
-public sealed record NetworkRule(string Destination, int Port, string Protocol);
+public sealed record NetworkRule(string Destination, int Port, string Protocol)
+{
+    /// <summary>
+    /// True when the rule came from a domain rule that also allows its
+    /// sub-domains. WFP matches addresses, not names, so the decoder expands
+    /// the rule across the web ports and the adapter resolves the host at
+    /// apply time; the flag is kept so the rule can be reported faithfully and
+    /// so a future DNS-aware enforcer can apply the suffix semantics.
+    /// </summary>
+    public bool IncludeSubdomains { get; init; }
+}
 
 /// <summary>USB/removable storage enforcement policy.</summary>
 public sealed class UsbPolicy

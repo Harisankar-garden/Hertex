@@ -28,6 +28,33 @@ public sealed class OfflineCacheTests : IDisposable
     }
 
     [Fact]
+    public void StoreAndLoad_KeepsTheSignature()
+    {
+        var payload = "policy"u8.ToArray();
+        var signature = new byte[64];
+        signature[0] = 0xAB;
+        signature[63] = 0xCD;
+
+        _cache.Store("baseline", 7, payload, signature);
+
+        var loaded = _cache.Load();
+        Assert.NotNull(loaded);
+        Assert.Equal(signature, loaded!.Signature);
+    }
+
+    [Fact]
+    public void Factory_UsesAnEphemeralKeyOutsideWindows()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var provider = CacheKeyProviderFactory.Create(_cacheDir);
+        Assert.IsType<EphemeralCacheKeyProvider>(provider);
+    }
+
+    [Fact]
     public void Load_NoCacheExists_ReturnsNull()
     {
         Assert.Null(_cache.Load());
