@@ -124,9 +124,11 @@ scope bar. Saving a group document makes it independent.
 | `deploy/` | Envoy config, Helm chart, Terraform, Windows installer, DR runbook. |
 | `deploy/docker/` | Development seed SQL for the container stack. |
 | `docker-compose.yml` | Local evaluation stack: PostgreSQL, control plane, admin API, and portal. |
+| `docker-compose.prod.yml` | Hardened self-hosted stack: non-superuser DB role, device mTLS, gateway assertions, Caddy TLS. |
 | `scripts/` | Contract generation, tool install, verification, Windows publish. |
 | `adr/` | Architecture decision records. |
-| `STATE_HANDOFF.md` | Chunk-by-chunk implementation log and locked-artifact hashes. |
+| `STATE_HANDOFF.md` | Short current baton (under 4 KB; CI-enforced). |
+| `docs/archive/HANDOFF_HISTORY.md` | Chunk-by-chunk implementation log and locked-artifact hashes. |
 
 ## Control plane (`control-plane/`)
 
@@ -266,6 +268,26 @@ The stack is **not** a production deployment: it uses the PostgreSQL
 superuser, disables device mTLS, generates an ephemeral DEK key, and runs the
 admin API with `-dev-insecure`. See `SECURITY.md`.
 
+### Production-shaped stack (`docker-compose.prod.yml`)
+
+For a self-hosted deployment, `deploy/server-setup.sh --domain <name>` writes
+git-ignored secrets and starts `docker-compose.prod.yml`:
+
+| Service | Purpose |
+|---|---|
+| `migrate` / `app-role` | One-shot migrations, then creates `hertex_app` (login, `IN ROLE endpoint_control_plane`) so the app never runs as a superuser. |
+| `control-plane` | gRPC with TLS 1.3 + device client certs; file-backed DEK master key. |
+| `authz` | Envoy ext_authz with `-trust-xfcc`, the gateway proxy secret, and the assertion key. |
+| `admin-api` | Signed assertions only (`-assertion-public-key-file`); no `-dev-insecure`. |
+| `envoy` | Device (mTLS) and admin (OIDC JWT) listeners, rendered from `deploy/envoy/envoy.yaml`. |
+| `portal` | Nginx serving the SPA and proxying `/v1/` to Envoy over pinned TLS. |
+| `caddy` | Public HTTPS (`tls internal` by default; switch to ACME for a public DNS name). |
+
+AWS KMS (`-kms-backend=aws`), Kafka, S3 Object Lock and the SIEM exporter are
+configured by flags/values; the Helm chart under `deploy/helm` is the
+Kubernetes equivalent and now includes portal and Envoy Deployments with
+readiness/liveness probes.
+
 ## Verification gates
 
 ```sh
@@ -278,7 +300,8 @@ make agent-publish   # self-contained win-x64 payload + zip
 ```
 
 The locked contract hashes and the per-chunk history are in
-[`STATE_HANDOFF.md`](STATE_HANDOFF.md).
+[`docs/archive/HANDOFF_HISTORY.md`](docs/archive/HANDOFF_HISTORY.md); the
+current baton is [`STATE_HANDOFF.md`](STATE_HANDOFF.md).
 
 ## Known stubs and next steps
 

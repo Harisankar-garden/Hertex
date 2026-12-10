@@ -161,6 +161,60 @@ jobs:
       - name: Test TPM non-exportability and NV rollback rejection
         run: dotnet test endpoint-agent/EndpointAgent.sln -warnaserror --no-build
 
+  portal:
+    name: Admin console (TypeScript, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin-portal
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: npm
+          cache-dependency-path: admin-portal/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc -b --noEmit
+
+      - name: Unit tests
+        run: npm test -- --run
+
+      - name: Production build
+        run: npm run build
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev
+
+  docs:
+    name: Handoff baton size
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # STATE_HANDOFF.md is the short baton for the next session; history lives
+      # in docs/archive/HANDOFF_HISTORY.md. A growing baton means the archive
+      # step was skipped.
+      - name: Enforce the 4 KB handoff limit
+        run: |
+          set -euo pipefail
+          test -f STATE_HANDOFF.md
+          test -f docs/archive/HANDOFF_HISTORY.md
+          size=$(wc -c < STATE_HANDOFF.md)
+          echo "STATE_HANDOFF.md is $size bytes (limit 4096)"
+          if [ "$size" -gt 4096 ]; then
+            echo "STATE_HANDOFF.md is too large; archive the history and keep the baton under 4 KB." >&2
+            exit 1
+          fi
+
   envoy:
     name: Envoy config validation
     runs-on: ubuntu-latest
@@ -201,7 +255,8 @@ jobs:
           foreach ($file in @(
               'deploy/windows/install-agent.ps1',
               'deploy/windows/uninstall-agent.ps1',
-              'deploy/windows/sign-release.ps1')) {
+              'deploy/windows/sign-release.ps1',
+              'deploy/windows/build-installer.ps1')) {
               $errors = $null
               $tokens = $null
               $null = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -223,7 +278,8 @@ jobs:
           foreach ($file in @(
               'deploy/windows/install-agent.ps1',
               'deploy/windows/uninstall-agent.ps1',
-              'deploy/windows/sign-release.ps1')) {
+              'deploy/windows/sign-release.ps1',
+              'deploy/windows/build-installer.ps1')) {
               $errors = $null
               $tokens = $null
               $null = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -339,3 +395,28 @@ jobs:
             }
           }
           echo "the published UI describes itself"
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      # Compile the same installer operators download. The payload and its
+      # integrity manifest were produced by the publisher above, so the build
+      # script only has to run ISCC.
+      - name: Build the Windows installer
+        shell: pwsh
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass `
+              -File deploy\windows\build-installer.ps1 -SkipPublish
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "build-installer.ps1 failed with $LASTEXITCODE"
+            exit 1
+          }
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: HertexAgentSetup-win-x64
+          path: |
+            dist/windows/HertexAgentSetup-*-win-x64.exe
+            dist/windows/HertexAgentSetup-*-win-x64.exe.sha256
+          if-no-files-found: error

@@ -140,8 +140,10 @@ public sealed class DpapiCacheKeyProvider : ICacheKeyProvider
         }
         finally
         {
-            FreeBlob(ref input);
-            FreeBlob(ref output);
+            // The input blob is ours (AllocHGlobal); the output blob belongs
+            // to crypt32 and must be released with LocalFree.
+            FreeInputBlob(ref input);
+            FreeLocalBlob(ref output);
         }
     }
 
@@ -170,8 +172,8 @@ public sealed class DpapiCacheKeyProvider : ICacheKeyProvider
         }
         finally
         {
-            FreeBlob(ref input);
-            FreeBlob(ref output);
+            FreeInputBlob(ref input);
+            FreeLocalBlob(ref output);
         }
     }
 
@@ -197,7 +199,17 @@ public sealed class DpapiCacheKeyProvider : ICacheKeyProvider
         return result;
     }
 
-    private static void FreeBlob(ref DataBlob blob)
+    private static void FreeInputBlob(ref DataBlob blob)
+    {
+        if (blob.pbData != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(blob.pbData);
+            blob.pbData = IntPtr.Zero;
+            blob.cbData = 0;
+        }
+    }
+
+    private static void FreeLocalBlob(ref DataBlob blob)
     {
         if (blob.pbData != IntPtr.Zero)
         {

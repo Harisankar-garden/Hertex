@@ -24,6 +24,15 @@ mkdir -p "$GOCACHE" "$GOLANGCI_LINT_CACHE" "$BUF_CACHE_DIR" "$npm_config_cache"
 echo "==> contracts (Go stubs)"
 (cd "$repo_root/contracts/proto/go" && go build ./...)
 
+echo "==> handoff baton"
+test -f "$repo_root/STATE_HANDOFF.md"
+test -f "$repo_root/docs/archive/HANDOFF_HISTORY.md"
+handoff_bytes=$(wc -c < "$repo_root/STATE_HANDOFF.md")
+if (( handoff_bytes > 4096 )); then
+  echo "STATE_HANDOFF.md is ${handoff_bytes} bytes; keep it under 4096 and archive history." >&2
+  exit 1
+fi
+
 echo "==> PKI module"
 (cd "$repo_root/control-plane/pki" && go test ./...)
 

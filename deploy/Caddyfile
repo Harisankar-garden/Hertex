@@ -1,0 +1,15 @@
+# Caddy terminates public HTTPS and forwards everything to the portal.
+#
+# `tls internal` issues certificates from Caddy's local CA, which is suitable
+# for a self-hosted deployment without a public DNS name. For a public domain
+# replace that line with `tls {$HERTEX_EMAIL}` (or remove it and let Caddy use
+# ACME) and open ports 80/443.
+#
+# The portal's nginx config proxies /v1/ to the Envoy admin listener over TLS;
+# /downloads/ is served directly by the admin API.
+
+{$HERTEX_DOMAIN} {
+    encode zstd gzip
+    tls internal
+    reverse_proxy portal:80
+}

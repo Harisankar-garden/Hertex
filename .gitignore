@@ -42,3 +42,10 @@ endpoint-agent/**/TestResults/
 .DS_Store
 .idea/
 .vscode/
+
+# Production deployment secrets and generated files
+.env
+.env.prod
+deploy/secrets/
+deploy/tls/
+deploy/envoy/envoy.prod.yaml

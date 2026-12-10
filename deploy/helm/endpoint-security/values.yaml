@@ -101,10 +101,50 @@ authz:
       cpu: 500m
       memory: 512Mi
 
+portal:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: endpoint-security/admin-portal
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 80
+  # The ConfigMap renders nginx.conf with the release-scoped admin Service as
+  # the /v1/ and /downloads/ upstream (the compose file uses `admin-api`).
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
 gateway:
   envoy:
     enabled: true
+    replicaCount: 2
     image: envoyproxy/envoy:v1.28-latest
+    pullPolicy: IfNotPresent
+    # ConfigMap holding envoy.yaml. The chart does not render the listener
+    # config because it names the OIDC issuer, JWKS endpoint and upstream
+    # services; render deploy/envoy/envoy.yaml for the release and store it in
+    # this ConfigMap (for example with `kubectl create configmap --from-file`).
+    existingConfigMap: ""
+    # Secret holding gateway.crt and gateway.key for the TLS listeners.
+    existingTLSSecret: endpoint-security-gateway-tls
+    devicePort: 50051
+    adminPort: 8444
+    service:
+      type: ClusterIP
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
 
 resources:
   requests:

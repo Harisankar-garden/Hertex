@@ -197,6 +197,8 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 24 | **Dependency vulnerability scan** — `make vulncheck` runs govulncheck, `npm audit`, and NuGet; the portal and NuGet findings were fixed (react-router 7.18.7, SQLitePCLRaw 2.1.14) | 0 production npm advisories, 0 vulnerable NuGet packages; Go findings documented as host-toolchain/module-pin items | this branch |
 | 25 | **One-step onboarding** — the console's Enroll dialog issues single-use or reusable/revocable fleet keys, embeds the policy key + control-plane CA in `HRTX1`, detects the server address, assigns the target group, and polls the token until the device connects; the admin API serves `/downloads/HertexAgentSetup.exe`; the Inno wizard asks for one join code and skips the page for `/CODE=` | Go unit + PostgreSQL integration tests (fleet max-uses/revocation/group metadata), 59 portal tests, Inno/PowerShell 5.1-compatible parsing | this branch |
 | 26 | **Windows runtime + lifecycle hardening** — corrected WFP/CNG entry points (`FwpmSubLayerGetByKey0`, `NCryptCreatePersistedKey` key name, `NCryptFreeObject`), always-allow DNS permits so a policy update can still resolve, Windows PKCS#12 client-cert re-import for SChannel, `Agent.Service.exe --cleanup` teardown (WFP/WDAC/USB) wired into the Inno and PowerShell uninstallers, integrity check before an in-place upgrade stops services, and a Helm chart that passes the binaries' real CLI flags with admin/authz Deployments | 6 new interop/planner/cleanup/mTLS .NET tests (455 total), Helm YAML structure check, `make verify` / `make admin-test` / `make contracts-lint` | this branch |
+| 27 | **Endpoint identity + installer/cache hardening** — device id resolved from the certificate URI SAN `device:<id>` (then CN, then DNS, matching `internal/auth`); NCrypt signatures corrected (`NCryptFinalizeKey(key, flags)`, 8-argument `NCryptExportKey`); installer drops the Start Menu uninstall shortcut and restricts `appsettings.json`, the pinned CA and `%ProgramData%\HertexAgent` to SYSTEM/Administrators with locale-safe SIDs; `deploy/windows/build-installer.ps1` publishes + compiles with ISCC; allowed domains expand to TCP 80/443 + UDP 443; USB control only touches `USBSTOR\` mass storage and never the system volume's disks; the signed policy bundle is cached with a machine-scope DPAPI key and re-applied at startup after a signature check | 481 .NET tests (identity, NCrypt reflection, USB classifier, cache signature round-trip, cached-apply), `dotnet build`, installer/PowerShell parse | this branch |
+| 28 | **Production deployment assets** — `docker-compose.prod.yml` (non-superuser app role, TLS device gRPC, signed assertions only, file-backed DEK key, Caddy HTTPS), `deploy/server-setup.sh` (secrets + local CA + rendered Envoy config), `deploy/docker/create-app-role.sql`, portal `nginx.prod.conf` with security headers, and Helm portal + Envoy Deployments/Services/ConfigMap with probes | compose/YAML structure, `bash -n`, `nginx -t` shape review, Helm values/templates reviewed (no cluster in this environment) | this branch |
 
 ### 3.2 Implemented but **not proven on real Windows hardware** (needs a Windows VM)
 
@@ -212,6 +214,9 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 22 | 7.5 Event Log source registration | `New-EventLog` / `eventcreate.exe` fallback on a real box |
 | 23 | 8.5 full end-to-end on a Windows VM | install → enroll → policy → block → audit row → revoke |
 | 24 | 7.3 watchdog tamper alert on a real box | replacing a pinned binary must produce a `BinaryModified` alert in the Application event log |
+| 25 | Device identity from the certificate SAN | enrollment must produce a cert whose URI SAN `device:<id>` matches the enrolled id, and the running service must report that id to the stream/audit on a real Windows service account |
+| 26 | Offline policy cache | DPAPI machine-scope key creation/readback across a reboot, and re-apply of the cached policy while the control plane is unreachable |
+| 27 | Installer ACLs | `icacls` on `%ProgramData%\HertexAgent`, `appsettings.json` and `control-plane-ca.pem` under a non-English Windows locale |
 
 ### 3.3 Open product gaps — **not** Windows-gated, closable right now
 
@@ -223,6 +228,9 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 27 | ~~**`devicegroup.NewStore()` is in-memory**~~ | **Closed** — the hierarchy lives in `app.device_groups`, an RLS-protected table with a self-referencing parent key, so the group tree survives a control-plane restart. | — |
 | 28 | ~~**`AnchorSink` defaults to `NoopSink`**~~ | **Closed** — `-anchor-sink=s3` writes roots to an Object Lock bucket with COMPLIANCE retention; the default remains `none`, because claiming WORM without a configured bucket would be a lie. | — |
 | 29 | ~~**A parent-group policy does not cascade**~~ | **Closed** — `GetAssignedPolicies` and `CompiledForDevice` resolve the device's group against the ancestor chain, so a policy or rule set authored on a parent reaches its subtree. | — |
+| 30 | **True `include_subdomains` enforcement** | WFP filters match resolved addresses, not DNS names. The decoder carries the flag and permits every allowed domain on TCP 80/443 + UDP 443, but a host that resolves to an address already permitted for another name is not distinguishable. A DNS-aware enforcer (proxy/callout) is the correct fix. | Large |
+| 31 | **Portal OIDC tokens live in `sessionStorage`** | A successful XSS can read the token. The audit plan calls for a backend-for-frontend that sets an HttpOnly, SameSite cookie and keeps the token server-side. | Medium |
+| 32 | **`agent-integrity.json` is an unsigned baseline** | The watchdog detects accidental or naive replacement but not a signer who can update the manifest. Sign it with the release key and verify the signature. | Medium |
 
 ### 3.4 Out of scope / rejected
 
@@ -244,8 +252,10 @@ and every attempt to break the policy shows up in a tamper-evident audit log.
 | 3 | ~~**Persistent device-group store.**~~ **Done** — the group hierarchy lives in the RLS-protected `app.device_groups` table, so it survives a control-plane restart; a group can only be attached to a parent in the same organisation. | Groups are empty on a fresh control plane, which makes scoped policy look broken in the console. | Go tests + `make integration` |
 | 4 | ~~**Wire the real `AnchorSink`** (S3 Object Lock) and the SIEM exporter instead of `NoopSink`.~~ **Done** — `-anchor-sink=s3` writes COMPLIANCE-locked objects; `-siem-url` mirrors events as CEF/NDJSON. | Makes the tamper-evident claim externally verifiable. | Go tests + `make s3-integration` against a real Object Lock server |
 | 5 | ~~**Production event bus (Kafka/Pulsar)** behind the existing `eventbus` interface.~~ **Done** — `eventbus.Broker` has an in-memory and a Kafka implementation; per-org isolation is enforced by the ACL and by the physical topic name. | Last of the big simulator→production swaps. | Go tests + `make kafka-integration` against a real broker |
-| 6 | **Windows VM verification sweep** — items 15–23 above, in one scripted pass, with an evidence log. | Every Windows-dependent item is blocked on the same thing: one Windows host. | The checklist in `deploy/windows/README.md` §7 |
-| 7 | **Real KMS/HSM and WebAuthn IdP adapters.** **AWS KMS is done** (`-kms-backend=aws`, `make kms-integration`); PKCS#11/HSM and the WebAuthn IdP remain. | Remaining simulator→production swaps. | Vendor-dependent |
+| 6 | **Windows VM verification sweep** — items 15–27 above, in one scripted pass, with an evidence log. | Every Windows-dependent item is blocked on the same thing: one Windows host. | The checklist in `deploy/windows/README.md` §7 |
+| 7 | **Real KMS/HSM and WebAuthn IdP adapters.** **AWS KMS is done** (`-kms-backend=aws`, `make kms-integration`); PKCS#11/HSM and the WebAuthn IdP remain, and `pki.NewMockSoftwareHSM` is still the CA issuer. | Remaining simulator→production swaps. | Vendor-dependent |
+| 8 | **DNS-aware wildcard enforcement** for `include_subdomains`, instead of permitting resolved addresses only. | The current WFP design can only match addresses; the flag is propagated but cannot distinguish subdomains. | New DNS proxy/callout design |
+| 9 | **BFF HttpOnly session cookie** and a **signed `agent-integrity.json`**. | Both are token/integrity hardening items from the post-update audit. | Portal + release pipeline |
 
 > **Already done since this list was written:** item "3.8 — project the
 > enforcement audit events onto `app.violations`" (the console's violations
@@ -305,7 +315,8 @@ scan are clean; the Go scan reports only host-toolchain / pinned-module issues
 | `ARCHITECTURE.md` | Component map, known stubs |
 | `Project Core.md` | Canonical problem statement and threat model |
 | `AGENT_TODO.md` | The agent-side tracker, phase by phase |
-| `STATE_HANDOFF.md` | Chunk history, locked contract hashes, engineering watchouts |
+| `STATE_HANDOFF.md` | Short current baton (under 4 KB) |
+| `docs/archive/HANDOFF_HISTORY.md` | Chunk history, locked contract hashes, engineering watchouts |
 | `adr/ADR-002-application-control.md` | Why WDAC and not AppLocker |
 | `deploy/windows/README.md` §7 | The Windows VM verification checklist |
 | `deploy/DR_RUNBOOK.md` | Disaster recovery procedure |

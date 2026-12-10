@@ -1,0 +1,267 @@
+# Production-shaped single-node stack for Hertex.
+#
+#   bash deploy/server-setup.sh --domain hertex.example.com
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+#
+# Differences from docker-compose.yml (which is development-only):
+#   * PostgreSQL is not published and the application uses a dedicated
+#     non-superuser login role that inherits endpoint_control_plane.
+#   * Device gRPC uses TLS 1.3; the admin API accepts only signed gateway
+#     assertions (no -dev-insecure) and device mTLS is not disabled.
+#   * The DEK master key is a file-backed secret, not an ephemeral KMS key.
+#   * Caddy terminates public HTTPS; nginx proxies /v1/ to the Envoy admin
+#     listener over TLS so the gateway verifies the JWT and mints the
+#     assertion.
+#
+# Everything marked by server-setup.sh is generated under deploy/secrets and
+# is git-ignored. Do not reuse the local compose credentials.
+# -------------------------------------------------
+
+x-control-plane-build: &control-plane-build
+  image: hertex/control-plane:prod
+  build:
+    context: .
+    dockerfile: control-plane/Dockerfile
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+      POSTGRES_DB: endpoint_security
+    volumes:
+      - esp_prod_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d endpoint_security"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    <<: *control-plane-build
+    entrypoint: ["/usr/local/bin/server"]
+    command:
+      - "-migrate"
+      - "-migrations-dir=/app/migrations"
+      - "-db-host=postgres"
+      - "-db-port=5432"
+      - "-db-user=postgres"
+      - "-db-password=${POSTGRES_PASSWORD}"
+      - "-db-name=endpoint_security"
+      - "-db-sslmode=disable"
+      - "-allow-superuser"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Creates the login role the application uses. It inherits
+  # endpoint_control_plane (created by the migrations), so RLS still applies
+  # and the process never connects as a superuser.
+  app-role:
+    image: postgres:15-alpine
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./deploy/docker/create-app-role.sql:/create-app-role.sql:ro
+    command:
+      - "psql"
+      - "--host=postgres"
+      - "--username=postgres"
+      - "--dbname=endpoint_security"
+      - "--set=ON_ERROR_STOP=1"
+      - "--set=app_password=${APP_DB_PASSWORD}"
+      - "--file=/create-app-role.sql"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  control-plane:
+    <<: *control-plane-build
+    command:
+      - "-grpc-port=50051"
+      - "-run-migrations=false"
+      - "-db-host=postgres"
+      - "-db-port=5432"
+      - "-db-user=hertex_app"
+      - "-db-password=${APP_DB_PASSWORD}"
+      - "-db-name=endpoint_security"
+      - "-db-sslmode=disable"
+      - "-pki-backend=software"
+      - "-hsm-key-dir=/app/keys"
+      - "-kms-backend=local"
+      - "-dek-master-key-file=/run/secrets/dek-master-key"
+      - "-tls-cert=/etc/hertex/tls/server.crt"
+      - "-tls-key=/etc/hertex/tls/server.key"
+      # Device client certificates chain to the software PKI root, which is
+      # written into the shared keys volume on first start.
+      - "-tls-ca=/app/keys/root-ca.crt"
+    ports:
+      - "50051:50051"
+    volumes:
+      - esp_prod_keys:/app/keys
+    secrets:
+      - dek-master-key
+      - source: server-cert
+        target: /etc/hertex/tls/server.crt
+      - source: server-key
+        target: /etc/hertex/tls/server.key
+    depends_on:
+      app-role:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 50051"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  authz:
+    <<: *control-plane-build
+    entrypoint: ["/usr/local/bin/authz"]
+    command:
+      - "-listen=:9191"
+      - "-assertion-key-file=/run/secrets/assertion-private"
+      - "-jwt-hs256-secret-file=/run/secrets/jwt-hs256-secret"
+      # For a real OIDC provider that signs RS256, replace the HS256 secret
+      # with `-jwt-rs256-public-key-file=/run/secrets/idp-public.pem` (or
+      # `-jwt-jwks-url=https://idp.example.com/.well-known/jwks.json`) and set
+      # -jwt-issuer/-jwt-audience to the provider's values.
+      - "-jwt-issuer=${HERTEX_JWT_ISSUER:-hertex}"
+      - "-jwt-audience=${HERTEX_JWT_AUDIENCE:-hertex-admin}"
+      - "-proxy-secret-file=/run/secrets/proxy-secret"
+      - "-trust-xfcc"
+      - "-device-ca-file=/app/keys/root-ca.crt"
+    volumes:
+      - esp_prod_keys:/app/keys:ro
+    secrets:
+      - assertion-private
+      - jwt-hs256-secret
+      - proxy-secret
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    restart: unless-stopped
+
+  admin-api:
+    <<: *control-plane-build
+    entrypoint: ["/usr/local/bin/admin"]
+    command:
+      - "-listen=:8080"
+      - "-db-host=postgres"
+      - "-db-port=5432"
+      - "-db-user=hertex_app"
+      - "-db-password=${APP_DB_PASSWORD}"
+      - "-db-name=endpoint_security"
+      - "-db-sslmode=disable"
+      - "-assertion-public-key-file=/run/secrets/assertion-public"
+      - "-downloads-dir=/downloads"
+      - "-policy-key-dir=/app/keys"
+      # The installer/join-code trust anchor is the TLS CA that signed the
+      # control-plane certificate, not the internal device CA in /app/keys.
+      - "-control-plane-ca-file=/etc/hertex/tls/ca.crt"
+    volumes:
+      - esp_prod_keys:/app/keys
+      - ./dist/windows:/downloads:ro
+    secrets:
+      - assertion-public
+      - source: tls-ca
+        target: /etc/hertex/tls/ca.crt
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    restart: unless-stopped
+
+  envoy:
+    image: envoyproxy/envoy:v1.28-latest
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]
+    volumes:
+      - esp_prod_keys:/app/keys:ro
+    secrets:
+      # Rendered by deploy/server-setup.sh with the proxy secret substituted.
+      - source: envoy-config
+        target: /etc/envoy/envoy.yaml
+      - source: gateway-cert
+        target: /etc/envoy/certs/gateway.crt
+      - source: gateway-key
+        target: /etc/envoy/certs/gateway.key
+    depends_on:
+      control-plane:
+        condition: service_healthy
+      authz:
+        condition: service_started
+      admin-api:
+        condition: service_started
+    restart: unless-stopped
+
+  portal:
+    build:
+      context: ./admin-portal
+      dockerfile: Dockerfile
+    volumes:
+      # Production nginx config proxies /v1/ to Envoy over TLS.
+      - ./admin-portal/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+    secrets:
+      # CA that signed the Envoy admin listener; nginx pins it instead of
+      # disabling upstream verification.
+      - source: gateway-ca
+        target: /etc/nginx/certs/gateway-ca.pem
+    depends_on:
+      envoy:
+        condition: service_started
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      HERTEX_DOMAIN: ${HERTEX_DOMAIN:?set HERTEX_DOMAIN in .env.prod}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      portal:
+        condition: service_started
+    restart: unless-stopped
+
+networks:
+  default:
+    name: hertex-prod-net
+
+secrets:
+  dek-master-key:
+    file: ./deploy/secrets/dek-master-key
+  assertion-private:
+    file: ./deploy/secrets/assertion-private.pem
+  assertion-public:
+    file: ./deploy/secrets/assertion-public.pem
+  jwt-hs256-secret:
+    file: ./deploy/secrets/jwt-hs256-secret
+  proxy-secret:
+    file: ./deploy/secrets/proxy-secret
+  envoy-config:
+    file: ./deploy/envoy/envoy.prod.yaml
+  server-cert:
+    file: ./deploy/secrets/tls/server.crt
+  server-key:
+    file: ./deploy/secrets/tls/server.key
+  tls-ca:
+    file: ./deploy/secrets/tls/ca.crt
+  gateway-cert:
+    file: ./deploy/secrets/tls/gateway.crt
+  gateway-key:
+    file: ./deploy/secrets/tls/gateway.key
+  gateway-ca:
+    file: ./deploy/secrets/tls/gateway-ca.pem
+
+volumes:
+  esp_prod_postgres_data:
+  esp_prod_keys:
+  caddy_data:
+  caddy_config:

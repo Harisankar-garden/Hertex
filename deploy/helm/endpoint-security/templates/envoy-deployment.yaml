@@ -1,0 +1,89 @@
+{{- if .Values.gateway.envoy.enabled }}
+{{- if not .Values.gateway.envoy.existingConfigMap }}
+{{- fail "gateway.envoy.existingConfigMap is required: render deploy/envoy/envoy.yaml for this release (release-scoped upstream names, OIDC issuer/JWKS) and store it in a ConfigMap" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-envoy
+  labels:
+    app: endpoint-security
+    component: envoy
+spec:
+  replicas: {{ .Values.gateway.envoy.replicaCount }}
+  selector:
+    matchLabels:
+      app: endpoint-security
+      component: envoy
+  template:
+    metadata:
+      labels:
+        app: endpoint-security
+        component: envoy
+    spec:
+      containers:
+        - name: envoy
+          image: "{{ .Values.gateway.envoy.image }}"
+          imagePullPolicy: {{ .Values.gateway.envoy.pullPolicy }}
+          args:
+            - "-c"
+            - "/etc/envoy/envoy.yaml"
+            - "--log-level"
+            - "info"
+          ports:
+            - name: device
+              containerPort: {{ .Values.gateway.envoy.devicePort }}
+            - name: admin
+              containerPort: {{ .Values.gateway.envoy.adminPort }}
+          # The admin listener is bound to loopback for safety, so the probes
+          # use the device listener's TCP port instead of /ready.
+          readinessProbe:
+            tcpSocket:
+              port: device
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: device
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.gateway.envoy.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/envoy/envoy.yaml
+              subPath: envoy.yaml
+              readOnly: true
+            - name: certs
+              mountPath: /etc/envoy/certs
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Values.gateway.envoy.existingConfigMap }}
+        - name: certs
+          secret:
+            secretName: {{ .Values.gateway.envoy.existingTLSSecret }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-envoy
+  labels:
+    app: endpoint-security
+    component: envoy
+spec:
+  type: {{ .Values.gateway.envoy.service.type }}
+  selector:
+    app: endpoint-security
+    component: envoy
+  ports:
+    - name: device
+      port: {{ .Values.gateway.envoy.devicePort }}
+      targetPort: device
+    - name: admin
+      port: {{ .Values.gateway.envoy.adminPort }}
+      targetPort: admin
+{{- end }}

@@ -6,7 +6,8 @@ console, and a .NET 8 Windows endpoint agent (the **Hertex Agent**).
 
 - **Architecture map:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
 - **Problem statement & threat model:** [`Project Core.md`](Project%20Core.md)
-- **Chunk history & locked hashes:** [`STATE_HANDOFF.md`](STATE_HANDOFF.md)
+- **Current baton:** [`STATE_HANDOFF.md`](STATE_HANDOFF.md)
+- **Chunk history & locked hashes:** [`docs/archive/HANDOFF_HISTORY.md`](docs/archive/HANDOFF_HISTORY.md)
 
 ## What the product does
 
@@ -89,6 +90,30 @@ The images are built from the repository root because the Go module has local
 docker compose build control-plane   # Go binaries (server, admin, authz)
 docker compose build admin-portal    # SPA + Nginx
 ```
+
+### Production-shaped stack (self-hosted)
+
+`docker-compose.prod.yml` runs the same binaries without the development escape
+hatches: a dedicated non-superuser database role that inherits
+`endpoint_control_plane`, TLS 1.3 on the device gRPC listener, signed gateway
+assertions only (no `-dev-insecure`), a file-backed DEK master key, and Caddy
+terminating public HTTPS. `deploy/server-setup.sh` generates the passwords,
+local CA, certificate, assertion key pair and shared secrets, then starts the
+stack:
+
+```sh
+sudo bash deploy/server-setup.sh --domain hertex.example.com
+# or, to only write deploy/secrets and .env.prod:
+sudo bash deploy/server-setup.sh --domain hertex.example.com --no-start
+```
+
+The script writes only to git-ignored paths (`deploy/secrets/`, `.env.prod`,
+`deploy/envoy/envoy.prod.yaml`). Run `make agent-publish` first so the admin API
+has an installer to serve from `dist/windows/`. For a public DNS name, switch
+`deploy/Caddyfile` from `tls internal` to ACME and open ports 80/443.
+
+> The production stack still uses the software PKI mock for CA issuance; a real
+> KMS/PKCS#11 backend is the remaining production swap (see `you-know.md`).
 
 ### Enroll a Windows endpoint in one step
 
@@ -262,7 +287,16 @@ time.
 make agent-publish   # dist/windows/app + HertexAgent-<ver>-win-x64.zip
 ```
 
-On Windows, compile `deploy/windows/EndpointAgent.iss` with Inno Setup 6 to get
-a one-click `HertexAgentSetup-<ver>-win-x64.exe`. Build, silent
-install, and troubleshooting steps are in
+On Windows, run the build wrapper (it publishes the payload, locates
+`ISCC.exe`, compiles, and prints the SHA-256):
+
+```powershell
+pwsh deploy/windows/build-installer.ps1
+```
+
+That produces a one-click `dist/windows/HertexAgentSetup-<ver>-win-x64.exe`.
+Add `-SkipPublish` when `make agent-publish` already produced the payload (CI
+does this). Signing stays a separate release step: run
+`deploy/windows/sign-release.ps1` against the built installer. Build,
+silent-install, and troubleshooting steps are in
 [`deploy/windows/README.md`](deploy/windows/README.md).
