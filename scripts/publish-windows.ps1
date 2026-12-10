@@ -15,11 +15,18 @@
 [CmdletBinding()]
 param(
     [string]$Version = '0.1.0',
-    [string]$OutDir = (Join-Path $PSScriptRoot '..\dist\windows')
+    # Resolved below: $PSScriptRoot is not reliably populated while parameter
+    # defaults are evaluated (Windows PowerShell 5.1), which made the CI step
+    # fail with "Cannot bind argument to parameter 'Path' because it is an
+    # empty string".
+    [string]$OutDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($OutDir)) {
+    $OutDir = Join-Path $root 'dist\windows'
+}
 $outDir = [System.IO.Path]::GetFullPath($OutDir)
 $appDir = Join-Path $outDir 'app'
 $workDir = Join-Path $outDir '.publish'
