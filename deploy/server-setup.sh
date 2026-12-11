@@ -86,7 +86,7 @@ generate_tls() {
   local crt="$3"
   local san="$4"
 
-  openssl req -newkey ec -pkeyopt ec_paramgen_curve:secp256r1 -nodes \
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -keyout "$key" -out "$tls_dir/$common_name.csr" \
     -subj "/CN=$common_name" >/dev/null 2>&1
 
@@ -135,8 +135,8 @@ if [[ ! -f "$secrets_dir/dek-master-key" || "$force" -eq 1 ]]; then
   random_hex 32 > "$secrets_dir/proxy-secret"
 fi
 
-chmod 600 "$secrets_dir"/* 2>/dev/null || true
-chmod 600 "$secrets_dir"/tls/* 2>/dev/null || true
+chmod 700 "$secrets_dir" "$tls_dir"
+find "$secrets_dir" -type f -exec chmod 600 {} +
 
 # Envoy has no environment-variable substitution, so render the one deployment
 # secret into a generated copy of the checked-in config. The device listener

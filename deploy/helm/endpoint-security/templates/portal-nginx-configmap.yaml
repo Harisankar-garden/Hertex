@@ -1,4 +1,7 @@
 {{- if .Values.portal.enabled }}
+{{- if not .Values.admin.enabled }}
+{{- fail "portal.enabled requires admin.enabled: the portal nginx config proxies /v1/ and /downloads/ to the admin Service" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
