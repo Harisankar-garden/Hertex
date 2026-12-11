@@ -442,6 +442,30 @@ verified on Linux.
 - [ ] Re-running the installer does not error on an already-registered source.
 - [ ] After uninstall, `SourceExists` is `False` for both sources.
 
+### 7.6 — Identity, offline cache and ACLs
+
+- [ ] The installer was built with `deploy\windows\build-installer.ps1`
+      (publish + ISCC) and the `.sha256` beside the setup file matches it.
+- [ ] The enrolled device's id in the console equals the certificate URI SAN
+      `device:<id>`:
+      ```powershell
+      $cert = Get-ChildItem Cert:\LocalMachine\My |
+          Where-Object { $_.Subject -like '*Hertex*' } | Select-Object -First 1
+      $cert.Extensions | Where-Object Oid -like '*2.5.29.17*'
+      ```
+      The reported id is not an empty string and is stable across a restart.
+- [ ] `%ProgramData%\HertexAgent` exists and its ACL grants only SYSTEM and
+      Administrators (check with `icacls` on a non-English locale too).
+      `appsettings.json` and the pinned CA in the install directory have the
+      same restriction.
+- [ ] `%ProgramData%\HertexAgent\cache\policy.cache`, `policy.meta` and the
+      DPAPI-protected key file exist after the first policy applies.
+- [ ] With the control plane stopped, restart the service: the cached policy is
+      re-applied (the log says `Restored policy ... from the offline cache`)
+      and the tray still reports the last policy rather than "no policy".
+- [ ] `Agent.Service.exe --cleanup` unblocks every USB device the agent blocked,
+      not only the current one.
+
 ### Cross-cutting
 
 - [ ] Silent install with `/CPADDRESS`, `/ORGID`, `/JTI` enrolls successfully.

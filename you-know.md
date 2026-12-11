@@ -292,7 +292,7 @@ docker compose up --build   # full local stack: http://localhost:3000
 cd admin-portal && npx tsc -b --noEmit && npm run build && npm test -- --run
 ```
 
-Current numbers: **455 .NET tests passing**, **59 portal tests passing**, all Go
+Current numbers: **481 .NET tests passing**, **59 portal tests passing**, all Go
 packages green, contracts valid, lint clean. `make verify` also builds
 `Agent.Core` for `win-x64` in Release so the Windows P/Invoke surface is
 compiled for the shipped runtime on every gate. The WFP interop tests pin the

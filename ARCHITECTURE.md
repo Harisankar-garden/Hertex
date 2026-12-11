@@ -210,7 +210,7 @@ permission with `rbac.Check`, and serves inventory data scoped by `WithOrgTx`.
 | `Agent.Service` | `Agent.Service.exe` | Windows service host (`Microsoft.Extensions.Hosting` + `AddWindowsService`): enroll, stream policies, renew certificates. |
 | `Agent.UI` | `Agent.UI.exe` | User-session tray host (Windows Forms notification-area icon): polls the agent service over the local named pipe and shows the endpoint's protection state. |
 | `Agent.Watchdog` | `Agent.Watchdog.exe` | Independent watchdog service host: supervises `HertexAgent` through SCM, watches the agent heartbeat, and verifies the installed binaries against the hashes the publisher pinned. |
-| `Agent.Tests` | test project | 434 TPM simulator, enrollment, stream, cache, IPC, enforcement, integrity, and renewal tests. |
+| `Agent.Tests` | test project | 481 TPM simulator, enrollment, stream, cache, IPC, enforcement, integrity, and renewal tests. |
 
 Configuration for the service comes from `appsettings.json` (`Agent` section)
 with `ENDPOINT_*` environment overrides. See
@@ -291,7 +291,7 @@ readiness/liveness probes.
 ## Verification gates
 
 ```sh
-make verify          # Go vet+tests, contract build, C# build, 434 .NET tests, lint
+make verify          # Go vet+tests, contract build, C# build, 481 .NET tests, lint
 make gateway-test    # ext_authz + gateway middleware (-race)
 make admin-test      # admin API routes, assertions, RBAC, inventory
 make integration     # PostgreSQL integration tests (needs TEST_*_DATABASE_URL)

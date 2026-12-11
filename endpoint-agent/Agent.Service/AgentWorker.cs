@@ -205,7 +205,7 @@ public sealed class AgentWorker : BackgroundService
             ? Path.Combine(AppContext.BaseDirectory, "cache")
             : Path.Combine(cacheRoot, "HertexAgent", "cache");
 
-        OfflineCache offlineCache;
+        OfflineCache? offlineCache = null;
         try
         {
             offlineCache = new OfflineCache(
@@ -215,9 +215,10 @@ public sealed class AgentWorker : BackgroundService
         catch (Exception ex)
         {
             // No cache is a degraded state, not a reason to stop enforcing
-            // the live policy stream.
+            // the live policy stream. Do not retry with the same directory:
+            // if the ACL is the problem, a second constructor would fail the
+            // same way and take the service down.
             _logger.LogWarning(ex, "The offline policy cache at {Directory} is unavailable.", cacheDirectory);
-            offlineCache = new OfflineCache(new EphemeralCacheKeyProvider(), cacheDirectory);
         }
 
         using var offlineCacheLifetime = offlineCache;
@@ -233,7 +234,8 @@ public sealed class AgentWorker : BackgroundService
                 LogPolicyOutcome(outcome);
                 RecordPolicyAudit(audit, outcome);
 
-                if (outcome.Status is PolicyApplyStatus.Applied or PolicyApplyStatus.Exempt)
+                if ((outcome.Status is PolicyApplyStatus.Applied or PolicyApplyStatus.Exempt) &&
+                    offlineCache is not null)
                 {
                     try
                     {
@@ -547,8 +549,13 @@ public sealed class AgentWorker : BackgroundService
     /// stream connects, so a reboot while the control plane is unreachable
     /// does not leave the endpoint unenforced.
     /// </summary>
-    private void ApplyCachedPolicy(OfflineCache cache, PolicyApplier applier, AuditClient audit)
+    private void ApplyCachedPolicy(OfflineCache? cache, PolicyApplier applier, AuditClient audit)
     {
+        if (cache is null)
+        {
+            return;
+        }
+
         CachedPolicy? cached;
         try
         {

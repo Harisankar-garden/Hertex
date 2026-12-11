@@ -48,7 +48,7 @@ scripts/          Contract generation, verification, Windows publish
 ## Verify everything
 
 ```sh
-make verify     # Go vet + tests, contracts, C# build, 434 .NET tests, lint
+make verify     # Go vet + tests, contracts, C# build, 481 .NET tests, lint
 ```
 
 Other gates: `make integration` (PostgreSQL), `make rls-fuzz`,

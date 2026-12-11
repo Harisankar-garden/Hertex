@@ -48,7 +48,7 @@ installer, DR runbook). The local evaluation stack is `docker-compose.yml`.
 ## Fast commands (run from the repository root)
 
 ```sh
-make verify          # core gate: Go vet/tests, contracts, C# build, 434 .NET tests, lint
+make verify          # core gate: Go vet/tests, contracts, C# build, 481 .NET tests, lint
 make test            # Go contracts + control-plane vet/test
 make lint            # golangci-lint
 make contracts-lint  # Protobuf + OpenAPI validation
@@ -111,7 +111,7 @@ adr/                      Architecture decision records
 - PostgreSQL 14+ is required (`gen_random_uuid()`, `FORCE ROW LEVEL SECURITY`).
   The application must connect as a non-superuser role that inherits
   `endpoint_control_plane`; `-allow-superuser` exists only for local use.
-- .NET 8 SDK builds the agent and the 434-test suite on Linux. The agent cannot
+- .NET 8 SDK builds the agent and the 481-test suite on Linux. The agent cannot
   *run* on Linux; enforcement (WFP/USB/WDAC) and the tray require Windows.
 - The integration fixtures used during development (not committed):
   `esp-pg-int` (Postgres, 55432), `esp-vgw` (VersityGW, 10000), `esp-kafka`
